@@ -165,7 +165,7 @@ function product_thumbs(array $item): array
     <script type="application/ld+json"><?= json_encode($seo['schema'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="assets/css/site.css">
+    <link rel="stylesheet" href="<?= e(asset_v('assets/css/site.css')) ?>">
 </head>
 <body data-page="<?= e($page) ?>">
 <div id="pageLoader" class="page-loader active" role="status" aria-label="Loading SMART Tarpaulin">
@@ -1183,6 +1183,6 @@ $robotSvg = '<svg width="34" height="34" viewBox="0 0 48 48" fill="none" xmlns="
     <img alt="Application preview">
 </dialog>
 
-<script src="assets/js/site.js"></script>
+<script src="<?= e(asset_v('assets/js/site.js')) ?>"></script>
 </body>
 </html>

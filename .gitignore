@@ -13,6 +13,7 @@ storage/state-*
 storage/rate_limits.json
 storage/rate_limits.lock
 storage/mail.log
+storage/php_errors.log
 
 # Runtime uploads (preserve directory & .htaccess)
 uploads/*

@@ -4,6 +4,9 @@ const ROOT = __DIR__ . '/..';
 $cfg = is_file(__DIR__ . '/local.php') ? require __DIR__ . '/local.php' : [];
 
 if (PHP_SAPI !== 'cli') {
+    ini_set('display_errors', '0');
+    ini_set('log_errors', '1');
+    ini_set('error_log', ROOT . '/storage/php_errors.log');
     if (!headers_sent()) {
         header('X-Frame-Options: SAMEORIGIN');
         header('X-Content-Type-Options: nosniff');
@@ -26,6 +29,22 @@ if (PHP_SAPI !== 'cli') {
 function e($x): string
 {
     return htmlspecialchars((string)$x, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function asset_v(string $rel, string $prefix = ''): string
+{
+    $abs = ROOT . '/' . ltrim($rel, '/');
+    $ver = is_file($abs) ? (string)filemtime($abs) : '1';
+    return $prefix . ltrim($rel, '/') . '?v=' . $ver;
+}
+
+function csv_cell($v): string
+{
+    $s = str_replace(["\r\n", "\r", "\n"], ' ', (string)$v);
+    if ($s !== '' && in_array($s[0], ['=', '+', '-', '@', "\t"], true)) {
+        $s = "'" . $s;
+    }
+    return $s;
 }
 
 function config($k, $default = '')
@@ -295,8 +314,14 @@ function current_admin(): ?array
     if (!$id) {
         return null;
     }
+    $lastActive = (int)($_SESSION['admin_last_active'] ?? 0);
+    if ($lastActive > 0 && (time() - $lastActive) > 7200) {
+        unset($_SESSION['admin'], $_SESSION['admin_last_active']);
+        return null;
+    }
     foreach (data()['admins'] as $a) {
         if ($a['id'] === $id) {
+            $_SESSION['admin_last_active'] = time();
             return $a;
         }
     }

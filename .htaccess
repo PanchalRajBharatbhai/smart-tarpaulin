@@ -1,10 +1,49 @@
 Options -Indexes
 DirectoryIndex index.php
+
 <IfModule mod_rewrite.c>
-RewriteEngine On
-RewriteRule ^sitemap\.xml$ sitemap.php [L]
-RewriteRule ^llms\.txt$ llms.php [L]
+    RewriteEngine On
+    RewriteRule ^sitemap\.xml$ sitemap.php [L]
+    RewriteRule ^llms\.txt$ llms.php [L]
+    RewriteRule ^(?:config|database|storage)/ - [F,L]
+    RewriteRule ^(?:setup|router)\.php$ - [F,L]
 </IfModule>
-<FilesMatch "^\.(env|git)">
-Require all denied
+
+<FilesMatch "(^\.(env|git|DS_Store)|\.(sql|log|lock|bak|md)$)">
+    Require all denied
 </FilesMatch>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header set Connection keep-alive
+
+    <FilesMatch "\.(php|html)$">
+        Header set Cache-Control "no-cache, no-store, must-revalidate"
+    </FilesMatch>
+
+    <FilesMatch "\.(webp|jpg|jpeg|png|gif|mp4|webm|woff2?|svg|ico)$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </FilesMatch>
+
+    <FilesMatch "\.(css|js)$">
+        Header set Cache-Control "public, max-age=2592000, must-revalidate"
+    </FilesMatch>
+
+    FileETag MTime Size
+</IfModule>
+
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/plain text/css text/xml application/xml application/javascript application/json image/svg+xml
+</IfModule>
+
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType image/webp "access plus 1 year"
+    ExpiresByType image/jpeg "access plus 1 year"
+    ExpiresByType image/png  "access plus 1 year"
+    ExpiresByType video/mp4  "access plus 1 year"
+    ExpiresByType text/css   "access plus 1 month"
+    ExpiresByType application/javascript "access plus 1 month"
+</IfModule>

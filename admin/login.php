@@ -36,6 +36,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             }, true);
             session_regenerate_id(true);
             $_SESSION['admin'] = $newId;
+            $_SESSION['admin_last_active'] = time();
             $_SESSION['csrf'] = bin2hex(random_bytes(32));
             $_SESSION['flash'] = 'Admin account created. Welcome to SMART Admin.';
             redirect('index.php');
@@ -58,6 +59,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 rate_limit_reset('admin_login', $email);
                 session_regenerate_id(true);
                 $_SESSION['admin'] = $matched['id'];
+                $_SESSION['admin_last_active'] = time();
                 $_SESSION['csrf'] = bin2hex(random_bytes(32));
                 redirect('index.php');
             }
@@ -81,7 +83,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title><?= $needsSetup ? 'Initial Admin Setup' : 'Admin Sign In' ?> | SMART Tarpaulin</title>
     <link rel="icon" type="image/webp" href="../assets/images/opt/logo.webp">
-    <link rel="stylesheet" href="../assets/css/site.css">
+    <link rel="stylesheet" href="../<?= e(asset_v('assets/css/site.css')) ?>">
 </head>
 <body>
 <div class="auth-wrap">

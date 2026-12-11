@@ -132,7 +132,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Forgot Password | SMART Tarpaulin Admin</title>
     <link rel="icon" type="image/webp" href="../assets/images/opt/logo.webp">
-    <link rel="stylesheet" href="../assets/css/site.css">
+    <link rel="stylesheet" href="../<?= e(asset_v('assets/css/site.css')) ?>">
 </head>
 <body>
 <div class="auth-wrap">

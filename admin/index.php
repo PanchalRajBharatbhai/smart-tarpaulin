@@ -10,6 +10,38 @@ if (!in_array($tab, $tabs, true)) {
     $tab = 'dashboard';
 }
 
+if ($tab === 'enquiries' && ($_GET['export'] ?? '') === 'csv') {
+    $allRows = array_reverse(data()['enquiries']);
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="smart-tarpaulin-enquiries-' . date('Y-m-d') . '.csv"');
+    header('Cache-Control: no-store');
+    $out = fopen('php://output', 'w');
+    fputcsv($out, ['Ref ID', 'Date', 'Status', 'Type', 'Name', 'Company', 'Email', 'Phone', 'City', 'State', 'Country', 'Product', 'GSM', 'Size', 'Quantity', 'Message'], ',', '"', '');
+    foreach ($allRows as $r) {
+        $type = (($r['inquiry_type'] ?? '') === 'product' || trim((string)($r['product'] ?? '')) !== '') ? 'Product' : 'General';
+        fputcsv($out, array_map('csv_cell', [
+            $r['id'] ?? '',
+            $r['date'] ?? '',
+            $r['status'] ?? 'New',
+            $type,
+            $r['name'] ?? '',
+            $r['company'] ?? '',
+            $r['email'] ?? '',
+            $r['phone'] ?? '',
+            $r['city'] ?? '',
+            $r['state'] ?? '',
+            $r['country'] ?? '',
+            $r['product'] ?? '',
+            $r['gsm'] ?? '',
+            $r['size'] ?? '',
+            $r['quantity'] ?? '',
+            $r['message'] ?? '',
+        ]), ',', '"', '');
+    }
+    fclose($out);
+    exit;
+}
+
 $error = '';
 $flash = $_SESSION['flash'] ?? '';
 unset($_SESSION['flash']);
@@ -427,7 +459,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title><?= e(ucfirst($tab)) ?> · SMART Admin</title>
     <link rel="icon" type="image/webp" href="../assets/images/opt/logo.webp">
-    <link rel="stylesheet" href="../assets/css/site.css">
+    <link rel="stylesheet" href="../<?= e(asset_v('assets/css/site.css')) ?>">
 </head>
 <body class="admin-body" data-admin-tab="<?= e($tab) ?>">
 <?php include __DIR__ . '/bg.php'; ?>
@@ -586,9 +618,16 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
             </div>
 
             <div class="admin-panel table-panel">
-                <div class="table-hint">← Swipe table left / right →</div>
+                <div class="admin-table-bar">
+                    <div class="admin-panel-head" style="margin-bottom:0">
+                        <div>
+                            <h2 style="font-size:18px;margin:0">Catalogue Products (<?= count($d['products']) ?>)</h2>
+                        </div>
+                        <input type="search" class="admin-table-filter" data-target="#productsTable tbody tr" maxlength="80" placeholder="Search product, category, GSM...">
+                    </div>
+                </div>
                 <div class="table-scroll">
-                <table class="admin-table">
+                <table class="admin-table responsive-table" id="productsTable">
                     <thead>
                     <tr>
                         <th>Image</th>
@@ -604,22 +643,24 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                         $pColors = parse_product_colors($p['colors'] ?? '', $p['category'] ?? '');
                         ?>
                         <tr>
-                            <td><img class="admin-thumb" loading="lazy" decoding="async" width="68" height="48" src="<?= e(img_opt($p['image'], 'thumb', '../')) ?>" alt="<?= e($p['name']) ?>"></td>
-                            <td>
+                            <td data-label="Image"><img class="admin-thumb" loading="lazy" decoding="async" width="68" height="48" src="<?= e(img_opt($p['image'], 'thumb', '../')) ?>" alt="<?= e($p['name']) ?>"></td>
+                            <td data-label="Product">
                                 <strong><?= e($p['name']) ?></strong><br>
                                 <small style="color:var(--muted);text-transform:none;letter-spacing:0"><?= e($p['material'] ?: 'Standard') ?></small>
-                                <div style="display:flex;gap:4px;margin-top:4px">
+                                <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">
                                     <?php foreach ($pColors as $pc): ?>
                                         <span title="<?= e($pc['name']) ?>" style="width:12px;height:12px;border-radius:50%;background:<?= e($pc['hex']) ?>;border:1px solid rgba(0,0,0,0.2);display:inline-block"></span>
                                     <?php endforeach; ?>
                                 </div>
                             </td>
-                            <td><?= e($p['category']) ?></td>
-                            <td><?= e(($p['gsm'] ?: 'Custom') . ' · ' . ($p['listed_price'] ?: 'Quote')) ?></td>
-                            <td><span class="badge <?= !empty($p['published']) ? 'pub' : 'draft' ?>"><?= !empty($p['published']) ? 'Published' : 'Draft' ?></span></td>
-                            <td style="white-space:nowrap">
-                                <a class="btn-sm" href="?tab=products&edit=<?= e($p['id']) ?>">Edit</a>
-                                <?php action_btn('delete_product', $p['id'], 'Delete', 'btn-sm danger'); ?>
+                            <td data-label="Category"><?= e($p['category']) ?></td>
+                            <td data-label="GSM / Price"><?= e(($p['gsm'] ?: 'Custom') . ' · ' . ($p['listed_price'] ?: 'Quote')) ?></td>
+                            <td data-label="Status"><span class="badge <?= !empty($p['published']) ? 'pub' : 'draft' ?>"><?= !empty($p['published']) ? 'Published' : 'Draft' ?></span></td>
+                            <td data-label="Actions" class="td-actions">
+                                <div class="td-actions-wrap">
+                                    <a class="btn-sm" href="?tab=products&edit=<?= e($p['id']) ?>">Edit</a>
+                                    <?php action_btn('delete_product', $p['id'], 'Delete', 'btn-sm danger'); ?>
+                                </div>
                             </td>
                         </tr>
                     <?php endforeach; ?>
@@ -670,19 +711,28 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
             </div>
 
             <div class="admin-panel table-panel">
-                <div class="table-hint">← Swipe table left / right →</div>
+                <div class="admin-table-bar">
+                    <div class="admin-panel-head" style="margin-bottom:0">
+                        <div>
+                            <h2 style="font-size:18px;margin:0">Applications Gallery (<?= count($d['gallery']) ?>)</h2>
+                        </div>
+                        <input type="search" class="admin-table-filter" data-target="#galleryTable tbody tr" maxlength="80" placeholder="Search applications...">
+                    </div>
+                </div>
                 <div class="table-scroll">
-                <table class="admin-table">
+                <table class="admin-table responsive-table" id="galleryTable">
                     <thead><tr><th>Image</th><th>Application</th><th>Description</th><th>Actions</th></tr></thead>
                     <tbody>
                     <?php foreach ($d['gallery'] as $g): ?>
                         <tr>
-                            <td><img class="admin-thumb" loading="lazy" decoding="async" width="68" height="48" src="<?= e(img_opt($g['image'], 'thumb', '../')) ?>" alt="<?= e($g['name']) ?>"></td>
-                            <td><strong><?= e($g['name']) ?></strong></td>
-                            <td><?= e($g['description']) ?></td>
-                            <td style="white-space:nowrap">
-                                <a class="btn-sm" href="?tab=gallery&edit=<?= e($g['id']) ?>">Edit</a>
-                                <?php action_btn('delete_gallery', $g['id'], 'Delete', 'btn-sm danger'); ?>
+                            <td data-label="Image"><img class="admin-thumb" loading="lazy" decoding="async" width="68" height="48" src="<?= e(img_opt($g['image'], 'thumb', '../')) ?>" alt="<?= e($g['name']) ?>"></td>
+                            <td data-label="Application"><strong><?= e($g['name']) ?></strong></td>
+                            <td data-label="Description"><?= e($g['description']) ?></td>
+                            <td data-label="Actions" class="td-actions">
+                                <div class="td-actions-wrap">
+                                    <a class="btn-sm" href="?tab=gallery&edit=<?= e($g['id']) ?>">Edit</a>
+                                    <?php action_btn('delete_gallery', $g['id'], 'Delete', 'btn-sm danger'); ?>
+                                </div>
                             </td>
                         </tr>
                     <?php endforeach; ?>
@@ -755,11 +805,15 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                 <?php
             };
             ?>
-            <div class="shop-bar" style="margin-bottom:22px">
+            <div class="shop-bar" style="margin-bottom:22px;flex-wrap:wrap;gap:12px">
                 <div class="cat-pills">
                     <a class="pill <?= $etype === 'all' ? 'active' : '' ?>" href="?tab=enquiries&etype=all">All (<?= count($allEnq) ?>)</a>
                     <a class="pill <?= $etype === 'product' ? 'active' : '' ?>" href="?tab=enquiries&etype=product">Product Enquiries (<?= count($productEnq) ?>)</a>
                     <a class="pill <?= $etype === 'normal' ? 'active' : '' ?>" href="?tab=enquiries&etype=normal">Normal Enquiries (<?= count($normalEnq) ?>)</a>
+                </div>
+                <div class="shop-controls" style="flex-wrap:wrap">
+                    <input type="search" class="admin-table-filter" data-target=".enq-card" maxlength="80" placeholder="Filter by name, email, product, ref..." style="width:220px;margin:0;padding:8px 12px;border-radius:999px">
+                    <a class="btn-sm" href="?tab=enquiries&export=csv" download>Export CSV ↓</a>
                 </div>
             </div>
 
@@ -1014,7 +1068,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
 
             <div class="admin-form-grid">
                 <div class="admin-panel">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+                    <div class="admin-panel-head">
                         <h2 style="font-size:20px;margin:0">Recent Enquiries</h2>
                         <a class="more" href="?tab=enquiries">Manage all →</a>
                     </div>
@@ -1023,31 +1077,34 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                     <?php else: ?>
                         <?php foreach (array_slice(array_reverse($d['enquiries']), 0, 5) as $r):
                             $isProd = is_product_enquiry($r);
+                            $stClass = $r['status'] === 'New' ? 'new' : ($r['status'] === 'Quoted' ? 'quoted' : 'pub');
                             ?>
-                            <div style="padding:10px 0;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px">
-                                <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                            <div class="recent-enq-row">
+                                <div class="recent-enq-meta">
                                     <?php if ($isProd): ?>
-                                        <img loading="lazy" decoding="async" width="44" height="34" style="width:44px;height:34px;border-radius:6px;object-fit:cover;flex-shrink:0;border:1px solid var(--border)" src="<?= e(img_opt(enquiry_product_image($r, $d), 'thumb', '../')) ?>" alt="">
+                                        <img loading="lazy" decoding="async" width="44" height="34" class="recent-enq-img" src="<?= e(img_opt(enquiry_product_image($r, $d), 'thumb', '../')) ?>" alt="">
                                     <?php endif; ?>
-                                    <div>
-                                        <strong><?= e($r['product'] ?: 'Normal Enquiry') ?></strong> — <?= e($r['name']) ?>
+                                    <div class="recent-enq-text">
+                                        <strong><?= e($r['product'] ?: 'Normal Enquiry') ?></strong>
+                                        <span><?= e($r['name']) ?></span>
                                     </div>
                                 </div>
-                                <span class="badge <?= $isProd ? 'quoted' : 'draft' ?>"><?= e($r['status']) ?></span>
+                                <span class="badge <?= $stClass ?>"><?= e($r['status']) ?></span>
                             </div>
                         <?php endforeach; ?>
                     <?php endif; ?>
                 </div>
 
                 <div class="admin-panel">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+                    <div class="admin-panel-head">
                         <h2 style="font-size:20px;margin:0">Quick Shortcuts</h2>
                         <a class="more" href="?tab=analytics">Analytics →</a>
                     </div>
-                    <div style="display:flex;flex-wrap:wrap;gap:10px">
+                    <div class="shortcut-btns">
                         <a class="btn" href="?tab=products">+ Add Product</a>
                         <a class="btn outline" href="?tab=gallery">+ Add Gallery Item</a>
-                        <a class="btn outline" href="?tab=settings">Change Login / Settings</a>
+                        <a class="btn outline" href="?tab=enquiries&export=csv">Export Enquiries CSV</a>
+                        <a class="btn outline" href="?tab=settings">Brevo &amp; Security Settings</a>
                     </div>
                 </div>
             </div>
@@ -1060,6 +1117,18 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
   const mainEl = document.getElementById('adminMain');
   const sideEl = document.getElementById('adminSide');
   if (!mainEl || !sideEl) return;
+
+  document.addEventListener('input', (e) => {
+    const inp = e.target.closest('.admin-table-filter');
+    if (!inp) return;
+    const q = inp.value.trim().toLowerCase();
+    const sel = inp.dataset.target;
+    if (!sel) return;
+    document.querySelectorAll(sel).forEach((row) => {
+      const txt = row.textContent.toLowerCase();
+      row.hidden = q !== '' && !txt.includes(q);
+    });
+  });
 
   document.addEventListener('click', (e) => {
     const pwToggle = e.target.closest('.pw-toggle');
