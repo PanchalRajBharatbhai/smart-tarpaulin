@@ -1,0 +1,1 @@
+AI-generated illustrations, not actual photographs of Mamta Tarpaulin products, premises, equipment or customers. Six images cropped from one 1536 x 1024 generated composition, plus the original composition. Individual images are 508 x 508 pixels. Colors, materials, fastening and performance depicted are illustrative, not verified company specifications.

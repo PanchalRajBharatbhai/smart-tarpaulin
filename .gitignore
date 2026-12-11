@@ -1,0 +1,20 @@
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local configuration & secrets
+config/local.php
+
+# Runtime JSON state & lock files (auto-seeded from storage/seed.json)
+storage/state.json
+storage/state.lock
+storage/state-*
+
+# Runtime uploads (preserve directory & .htaccess)
+uploads/*
+!uploads/.htaccess
+
+# Editor / IDE directories
+.vscode/
+.idea/

@@ -1,0 +1,239 @@
+{
+  "products": [
+    {
+      "id": "1",
+      "name": "Waterproof Plastic Tarpaulin",
+      "material": "PP",
+      "gsm": "70–450",
+      "gsm_options": "90 GSM, 120 GSM, 200 GSM, 300 GSM, 450 GSM",
+      "colors": "Royal Blue, Forest Green, Safety Orange, Sun Yellow, Jet Black",
+      "listed_price": "90 INR/kg excluding taxes",
+      "brand": "SMART",
+      "availability": "Listed in stock; reconfirm",
+      "source": "IndiaMART product",
+      "illustrative_image": "03_AI_Generated_Images/01_folded_blue_tarpaulin.jpg",
+      "source_url": "https://www.indiamart.com/proddetail/waterproof-plastic-tarpaulin-16187869312.html?pos=9",
+      "image_status": "AI-generated illustration only",
+      "description": "A protective polypropylene tarpaulin for general industrial and commercial covering requirements.",
+      "image": "waterproof.webp",
+      "published": true,
+      "category": "Waterproof"
+    },
+    {
+      "id": "2",
+      "name": "Plastic Tarpaulin",
+      "material": "",
+      "gsm": "",
+      "listed_price": "100 INR/kg",
+      "brand": "",
+      "availability": "Confirm",
+      "source": "IndiaMART related product listing",
+      "illustrative_image": "03_AI_Generated_Images/01_folded_blue_tarpaulin.jpg",
+      "source_url": "https://www.indiamart.com/proddetail/black-plastic-tarpaulin-2854427212348.html?DualProdscaps=&pos=2",
+      "image_status": "AI-generated illustration only",
+      "description": "A versatile plastic cover for storage and general protection.",
+      "image": "plastic.webp",
+      "published": true,
+      "category": "Plastic"
+    },
+    {
+      "id": "3",
+      "name": "PP Tarpaulin Fabric",
+      "material": "PP",
+      "gsm": "",
+      "listed_price": "Quote",
+      "brand": "",
+      "availability": "Confirm",
+      "source": "Textile InfoMedia",
+      "illustrative_image": "03_AI_Generated_Images/03_coloured_tarpaulin_rolls.jpg",
+      "source_url": "https://www.textileinfomedia.com/mamta-tarpaulin-ahmedabad",
+      "image_status": "AI-generated illustration only",
+      "description": "Polypropylene fabric for suitable protective covering applications.",
+      "image": "rolls.webp",
+      "published": true,
+      "category": "Fabric"
+    },
+    {
+      "id": "4",
+      "name": "HDPE Tarpaulin",
+      "material": "HDPE",
+      "gsm": "",
+      "listed_price": "Quote",
+      "brand": "",
+      "availability": "Confirm",
+      "source": "Textile InfoMedia",
+      "illustrative_image": "03_AI_Generated_Images/01_folded_blue_tarpaulin.jpg",
+      "source_url": "https://www.textileinfomedia.com/mamta-tarpaulin-ahmedabad",
+      "image_status": "AI-generated illustration only",
+      "description": "HDPE tarpaulin for protective covering applications; confirm grade and availability.",
+      "image": "hero.webp",
+      "published": true,
+      "category": "HDPE"
+    },
+    {
+      "id": "5",
+      "name": "Waterproof Plastic Fabric",
+      "material": "",
+      "gsm": "",
+      "listed_price": "Quote",
+      "brand": "",
+      "availability": "Confirm",
+      "source": "Textile InfoMedia",
+      "illustrative_image": "03_AI_Generated_Images/02_waterproof_surface_closeup.jpg",
+      "source_url": "https://www.textileinfomedia.com/mamta-tarpaulin-ahmedabad",
+      "image_status": "AI-generated illustration only",
+      "description": "Plastic fabric for applications requiring moisture protection.",
+      "image": "detail.webp",
+      "published": true,
+      "category": "Fabric"
+    },
+    {
+      "id": "6",
+      "name": "Truck Tarpaulin Fabric",
+      "material": "",
+      "gsm": "",
+      "listed_price": "Quote",
+      "brand": "",
+      "availability": "Confirm",
+      "source": "Textile InfoMedia",
+      "illustrative_image": "03_AI_Generated_Images/04_truck_cargo_cover.jpg",
+      "source_url": "https://www.textileinfomedia.com/mamta-tarpaulin-ahmedabad",
+      "image_status": "AI-generated illustration only",
+      "description": "Fabric for cargo covering requirements; confirm size and fastening specifications.",
+      "image": "truck-cover.webp",
+      "published": true,
+      "category": "Transport"
+    },
+    {
+      "id": "7",
+      "name": "SMART Rain Poncho",
+      "material": "100% Waterproof LDPE",
+      "gsm": "Lightweight & Reusable",
+      "gsm_options": "Single Retail Pouch, Bulk Pack (25 pcs), Wholesale (100+ pcs), Custom Branding",
+      "colors": "Royal Blue, Sun Yellow, Safety Orange, Crimson Red",
+      "listed_price": "Request Quote",
+      "brand": "SMART",
+      "availability": "In stock; bulk & retail orders",
+      "source": "Mamta Tarpaulin / SMART",
+      "image_status": "Product showcase & promotional imagery",
+      "description": "Rain Ready, All Day — 100% waterproof, lightweight and comfortable hooded rain poncho. Durable, long lasting and packed in a compact pouch that is easy to wear and carry.",
+      "image": "rain-poncho-pack.webp",
+      "images": [
+        "rain-poncho-pack.webp",
+        "rain-poncho.webp",
+        "rain-poncho-walk.webp",
+        "rain-poncho-blue.webp"
+      ],
+      "published": true,
+      "category": "Rainwear"
+    }
+  ],
+  "enquiries": [],
+  "reviews": [],
+  "visits": [],
+  "admins": [],
+  "gallery": [
+    {
+      "id": "1",
+      "name": "Transport & logistics",
+      "image": "truck.webp",
+      "description": "Protect freight from weather during transport."
+    },
+    {
+      "id": "2",
+      "name": "Agriculture",
+      "image": "farm.webp",
+      "description": "Cover harvested crops and agricultural materials."
+    },
+    {
+      "id": "3",
+      "name": "Construction",
+      "image": "construction.webp",
+      "description": "Shield building materials and tools on site."
+    },
+    {
+      "id": "4",
+      "name": "Industrial storage",
+      "image": "warehouse.webp",
+      "description": "Cover stock and materials stored outdoors."
+    },
+    {
+      "id": "5",
+      "name": "Machinery protection",
+      "image": "machinery.webp",
+      "description": "Protect idle machinery from dust and weather."
+    },
+    {
+      "id": "6",
+      "name": "Car camping",
+      "image": "camping.webp",
+      "description": "Create an adaptable outdoor rain shelter."
+    },
+    {
+      "id": "7",
+      "name": "Poultry sheds",
+      "image": "poultry.webp",
+      "description": "Use adjustable side curtains with adequate ventilation."
+    },
+    {
+      "id": "8",
+      "name": "Railway freight",
+      "image": "rail.webp",
+      "description": "Cover suitable cargo during transport."
+    },
+    {
+      "id": "9",
+      "name": "Temporary shelters",
+      "image": "shelter.webp",
+      "description": "Provide a practical temporary cover."
+    },
+    {
+      "id": "10",
+      "name": "Home renovation",
+      "image": "home.webp",
+      "description": "Protect furniture during painting and repairs."
+    },
+    {
+      "id": "11",
+      "name": "Marine covers",
+      "image": "marine.webp",
+      "description": "Cover parked boats with suitable protective fabric."
+    },
+    {
+      "id": "12",
+      "name": "Timber storage",
+      "image": "timber.webp",
+      "description": "Protect outdoor timber stacks."
+    },
+    {
+      "id": "13",
+      "name": "Market stalls",
+      "image": "market.webp",
+      "description": "Create a temporary weather cover."
+    },
+    {
+      "id": "14",
+      "name": "Temporary roofing",
+      "image": "rain.webp",
+      "description": "Provide temporary cover during building works."
+    },
+    {
+      "id": "15",
+      "name": "Farm pond lining",
+      "image": "pond-lining.webp",
+      "description": "Line agricultural water storage ponds and reservoirs."
+    },
+    {
+      "id": "16",
+      "name": "Monsoon & Rainwear",
+      "image": "rain-poncho-walk.webp",
+      "description": "100% waterproof SMART Rain Poncho for daily monsoon protection."
+    }
+  ],
+  "settings": {
+    "phone": "+91 8306419365",
+    "email": "",
+    "address": "405–406, Gopalcharan Industrial Hub, Kujad–Bakrol Road, Bakrol, Ahmedabad, Gujarat 382430, India",
+    "hours": "Mon–Sat, 10 AM–7 PM (confirm before visiting)"
+  }
+}
