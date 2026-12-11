@@ -6,10 +6,13 @@ desktop.ini
 # Local configuration & secrets
 config/local.php
 
-# Runtime JSON state & lock files (auto-seeded from storage/seed.json)
+# Runtime JSON state, rate limits, logs & lock files (auto-seeded from storage/seed.json)
 storage/state.json
 storage/state.lock
 storage/state-*
+storage/rate_limits.json
+storage/rate_limits.lock
+storage/mail.log
 
 # Runtime uploads (preserve directory & .htaccess)
 uploads/*

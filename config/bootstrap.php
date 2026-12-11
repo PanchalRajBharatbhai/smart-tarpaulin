@@ -311,15 +311,284 @@ function admin_only(): void
     }
 }
 
-function rate($key, $seconds = 5): void
+function rate_bucket_key(string $action, string $identifier = ''): string
 {
-    if (time() - ($_SESSION[$key] ?? 0) < $seconds) {
-        http_response_code(429);
-        if (is_api_request()) {
-            header('Content-Type: application/json');
-            exit(json_encode(['message' => 'Please wait a few seconds before trying again.']));
+    $ip = $_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+    $ip = trim(explode(',', (string)$ip)[0]);
+    $salt = (string)config('rate_salt', __DIR__);
+    return hash('sha256', $action . '|' . $ip . '|' . strtolower(trim($identifier)) . '|' . $salt);
+}
+
+function rate_limit_store_mutate(callable $fn): array
+{
+    $lockPath = ROOT . '/storage/rate_limits.lock';
+    $dataPath = ROOT . '/storage/rate_limits.json';
+    $lock = @fopen($lockPath, 'c');
+    if (!$lock) {
+        return ['allowed' => true, 'remaining' => 1, 'retry_seconds' => 0, 'retry_minutes' => 0, 'message' => ''];
+    }
+    flock($lock, LOCK_EX);
+    try {
+        $now = time();
+        $records = [];
+        if (is_file($dataPath)) {
+            $decoded = json_decode((string)@file_get_contents($dataPath), true);
+            if (is_array($decoded)) {
+                $records = $decoded;
+            }
         }
-        exit('Please try again shortly.');
+        // Prune stale buckets older than 2 hours to keep storage compact
+        foreach ($records as $k => $rec) {
+            $exp = max((int)($rec['reset_at'] ?? 0), (int)($rec['locked_until'] ?? 0));
+            if ($exp > 0 && $exp < ($now - 300)) {
+                unset($records[$k]);
+            }
+        }
+        $res = $fn($records, $now);
+        $tmp = @tempnam(ROOT . '/storage', 'rl-');
+        if ($tmp && @file_put_contents($tmp, json_encode($records, JSON_UNESCAPED_UNICODE)) !== false) {
+            @rename($tmp, $dataPath);
+        } elseif ($tmp) {
+            @unlink($tmp);
+        }
+        return $res;
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
+function rate_limit_check(string $action, int $maxAttempts, int $windowMinutes, string $identifier = '', int $cooldownSeconds = 0, bool $increment = true): array
+{
+    $windowSeconds = max(60, $windowMinutes * 60);
+    $key = rate_bucket_key($action, $identifier);
+
+    return rate_limit_store_mutate(function (array &$records, int $now) use ($key, $maxAttempts, $windowSeconds, $windowMinutes, $cooldownSeconds, $increment): array {
+        $rec = $records[$key] ?? null;
+
+        if ($rec && !empty($rec['locked_until']) && (int)$rec['locked_until'] > $now) {
+            $sec = (int)$rec['locked_until'] - $now;
+            $mins = max(1, (int)ceil($sec / 60));
+            return [
+                'allowed' => false,
+                'remaining' => 0,
+                'retry_seconds' => $sec,
+                'retry_minutes' => $mins,
+                'message' => "Too many requests. Please wait {$mins} minute(s) before trying again.",
+            ];
+        }
+
+        if (!$rec || (int)($rec['reset_at'] ?? 0) <= $now) {
+            $rec = [
+                'attempts' => 0,
+                'first_at' => $now,
+                'last_at' => 0,
+                'reset_at' => $now + $windowSeconds,
+                'locked_until' => 0,
+            ];
+        }
+
+        if ($cooldownSeconds > 0 && !empty($rec['last_at']) && ($now - (int)$rec['last_at']) < $cooldownSeconds) {
+            $sec = $cooldownSeconds - ($now - (int)$rec['last_at']);
+            return [
+                'allowed' => false,
+                'remaining' => max(0, $maxAttempts - (int)$rec['attempts']),
+                'retry_seconds' => $sec,
+                'retry_minutes' => max(1, (int)ceil($sec / 60)),
+                'message' => "Please wait {$sec} second(s) before submitting again.",
+            ];
+        }
+
+        if ((int)$rec['attempts'] >= $maxAttempts) {
+            $rec['locked_until'] = $rec['reset_at'];
+            $records[$key] = $rec;
+            $sec = max(1, (int)$rec['locked_until'] - $now);
+            $mins = max(1, (int)ceil($sec / 60));
+            return [
+                'allowed' => false,
+                'remaining' => 0,
+                'retry_seconds' => $sec,
+                'retry_minutes' => $mins,
+                'message' => "Rate limit reached ({$maxAttempts} per {$windowMinutes} min). Please try again in {$mins} minute(s).",
+            ];
+        }
+
+        if ($increment) {
+            $rec['attempts'] = (int)$rec['attempts'] + 1;
+            $rec['last_at'] = $now;
+            $records[$key] = $rec;
+        }
+
+        return [
+            'allowed' => true,
+            'remaining' => max(0, $maxAttempts - (int)$rec['attempts']),
+            'retry_seconds' => 0,
+            'retry_minutes' => 0,
+            'message' => '',
+        ];
+    });
+}
+
+function rate_limit_reset(string $action, string $identifier = ''): void
+{
+    $key = rate_bucket_key($action, $identifier);
+    rate_limit_store_mutate(function (array &$records) use ($key): array {
+        unset($records[$key]);
+        return ['allowed' => true];
+    });
+}
+
+function rate($key, $seconds = 5, int $maxAttempts = 0, int $windowMinutes = 0, string $identifier = ''): void
+{
+    if ($maxAttempts > 0 && $windowMinutes > 0) {
+        $check = rate_limit_check((string)$key, $maxAttempts, $windowMinutes, $identifier, (int)$seconds, true);
+        if (!$check['allowed']) {
+            http_response_code(429);
+            header('Retry-After: ' . max(1, (int)$check['retry_seconds']));
+            if (is_api_request()) {
+                header('Content-Type: application/json; charset=utf-8');
+                exit(json_encode([
+                    'ok' => false,
+                    'rate_limited' => true,
+                    'retry_after' => (int)$check['retry_seconds'],
+                    'retry_minutes' => (int)$check['retry_minutes'],
+                    'message' => $check['message'],
+                ]));
+            }
+            exit($check['message']);
+        }
+        return;
+    }
+
+    if (time() - ($_SESSION[$key] ?? 0) < $seconds) {
+        $wait = max(1, $seconds - (time() - ($_SESSION[$key] ?? 0)));
+        http_response_code(429);
+        header('Retry-After: ' . $wait);
+        if (is_api_request()) {
+            header('Content-Type: application/json; charset=utf-8');
+            exit(json_encode(['ok' => false, 'message' => "Please wait {$wait} second(s) before trying again."]));
+        }
+        exit("Please wait {$wait} second(s) and try again.");
     }
     $_SESSION[$key] = time();
+}
+
+function safe_email(string $raw, int $max = 160): string
+{
+    $clean = preg_replace('/[\x00-\x1F\x7F\r\n]/u', '', trim($raw));
+    $clean = mb_substr($clean, 0, $max, 'UTF-8');
+    return filter_var($clean, FILTER_VALIDATE_EMAIL) ? strtolower($clean) : '';
+}
+
+function valid_phone(string $phone): bool
+{
+    $digits = preg_replace('/\D+/', '', $phone);
+    return strlen($digits) >= 7 && strlen($digits) <= 15 && preg_match('/^[\d\s+\-().]{7,24}$/', trim($phone)) === 1;
+}
+
+function otp_issue(string $email, string $purpose, int $ttlMinutes = 10, int $maxPerWindow = 3, int $windowMinutes = 15): array
+{
+    $emailNorm = strtolower(trim($email));
+    $check = rate_limit_check('otp_send_' . $purpose, $maxPerWindow, $windowMinutes, $emailNorm, 45, true);
+    if (!$check['allowed']) {
+        return [
+            'ok' => false,
+            'otp' => null,
+            'message' => $check['message'],
+            'retry_minutes' => $check['retry_minutes'],
+        ];
+    }
+
+    $otp = str_pad((string)random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
+    $now = time();
+    $expiresAt = $now + ($ttlMinutes * 60);
+
+    store(function (&$d) use ($emailNorm, $purpose, $otp, $now, $expiresAt) {
+        $otps = $d['otps'] ?? [];
+        // Keep only non-expired, non-matching-active OTPs (prune > 24h old)
+        $cleaned = [];
+        foreach ($otps as $row) {
+            if (($row['expires_at'] ?? 0) < ($now - 3600)) {
+                continue;
+            }
+            if (($row['email'] ?? '') === $emailNorm && ($row['purpose'] ?? '') === $purpose && empty($row['used'])) {
+                $row['used'] = true;
+            }
+            $cleaned[] = $row;
+        }
+        $cleaned[] = [
+            'id' => uid(),
+            'email' => $emailNorm,
+            'purpose' => $purpose,
+            'hash' => hash('sha256', $otp . '|' . $emailNorm . '|' . $purpose),
+            'attempts' => 0,
+            'created_at' => $now,
+            'expires_at' => $expiresAt,
+            'used' => false,
+        ];
+        $d['otps'] = array_slice($cleaned, -100);
+    }, true);
+
+    return [
+        'ok' => true,
+        'otp' => $otp,
+        'expires_minutes' => $ttlMinutes,
+        'remaining_requests' => $check['remaining'],
+        'message' => 'Verification code generated.',
+    ];
+}
+
+function otp_verify(string $email, string $purpose, string $code, int $maxAttempts = 5, int $lockMinutes = 15): array
+{
+    $emailNorm = strtolower(trim($email));
+    $cleanCode = preg_replace('/\D+/', '', trim($code));
+
+    $lockCheck = rate_limit_check('otp_verify_lock_' . $purpose, $maxAttempts, $lockMinutes, $emailNorm, 0, false);
+    if (!$lockCheck['allowed']) {
+        return ['ok' => false, 'locked' => true, 'message' => $lockCheck['message']];
+    }
+
+    if (strlen($cleanCode) !== 6) {
+        return ['ok' => false, 'locked' => false, 'message' => 'Please enter a valid 6-digit verification code.'];
+    }
+
+    $now = time();
+    $expectedHash = hash('sha256', $cleanCode . '|' . $emailNorm . '|' . $purpose);
+
+    $res = store(function (&$d) use ($emailNorm, $purpose, $expectedHash, $now, $maxAttempts): array {
+        $otps = $d['otps'] ?? [];
+        for ($i = count($otps) - 1; $i >= 0; $i--) {
+            $row = &$otps[$i];
+            if (($row['email'] ?? '') !== $emailNorm || ($row['purpose'] ?? '') !== $purpose || !empty($row['used'])) {
+                continue;
+            }
+            if ((int)($row['expires_at'] ?? 0) < $now) {
+                $row['used'] = true;
+                $d['otps'] = $otps;
+                return ['ok' => false, 'expired' => true, 'message' => 'Verification code has expired. Please request a new one.'];
+            }
+            if (hash_equals((string)$row['hash'], $expectedHash)) {
+                $row['used'] = true;
+                $d['otps'] = $otps;
+                return ['ok' => true, 'message' => 'Verified successfully.'];
+            }
+            $row['attempts'] = (int)($row['attempts'] ?? 0) + 1;
+            $left = max(0, $maxAttempts - $row['attempts']);
+            if ($row['attempts'] >= $maxAttempts) {
+                $row['used'] = true;
+                $d['otps'] = $otps;
+                return ['ok' => false, 'invalidate' => true, 'message' => 'Too many incorrect attempts. This code has been invalidated.'];
+            }
+            $d['otps'] = $otps;
+            return ['ok' => false, 'message' => "Incorrect verification code. {$left} attempt(s) remaining."];
+        }
+        return ['ok' => false, 'message' => 'No active verification code found. Please request a new OTP.'];
+    }, true);
+
+    if (!empty($res['ok'])) {
+        rate_limit_reset('otp_verify_lock_' . $purpose, $emailNorm);
+    } else {
+        rate_limit_check('otp_verify_lock_' . $purpose, $maxAttempts, $lockMinutes, $emailNorm, 0, true);
+    }
+    return $res;
 }

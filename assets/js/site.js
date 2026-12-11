@@ -169,6 +169,20 @@ document.addEventListener('keydown', (e) => {
   $('#searchToggleBtn')?.setAttribute('aria-expanded', 'false');
 });
 
+// Live character counters for textareas with maxlength
+const syncCharCount = (el) => {
+  if (!el?.id) return;
+  const counter = document.querySelector(`.char-count[data-for="${el.id}"]`);
+  if (!counter) return;
+  const max = el.getAttribute('maxlength') || '';
+  const len = el.value.length;
+  counter.textContent = max ? `${len} / ${max}` : `${len}`;
+  counter.classList.toggle('near-limit', max && len >= (+max * 0.9));
+};
+document.addEventListener('input', (e) => {
+  if (e.target?.matches?.('textarea[maxlength]')) syncCharCount(e.target);
+});
+
 // AJAX forms (Enquiry, Review, Contact) & Cross-browser validation highlight
 $$('.ajax').forEach((form) => {
   form.addEventListener('invalid', (e) => {
@@ -181,6 +195,7 @@ $$('.ajax').forEach((form) => {
   });
   form.addEventListener('reset', () => {
     form.querySelectorAll('.is-invalid').forEach((el) => el.classList.remove('is-invalid'));
+    setTimeout(() => form.querySelectorAll('textarea[maxlength]').forEach(syncCharCount), 0);
   });
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -206,7 +221,7 @@ $$('.ajax').forEach((form) => {
             if (dlg.open || dlg.classList.contains('dialog-open')) closeDialog(dlg);
             resEl.textContent = '';
             resEl.className = 'result';
-          }, 1600);
+          }, 1800);
         }
       }
     } catch {
@@ -226,17 +241,85 @@ function openLightbox(src, alt) {
   openDialog($('#lightbox'));
 }
 
-// Chat assistant with smart bubbles, links & quick chips
-const appendChatMsg = (text, who, links = []) => {
+// Chat assistant with safe rich formatting, typing indicator, quote actions & quick chips
+const appendInlineFormatted = (parent, line) => {
+  const parts = String(line || '').split(/(\*\*[^*]+\*\*)/g);
+  parts.forEach((part) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      const strong = document.createElement('strong');
+      strong.textContent = part.slice(2, -2);
+      parent.appendChild(strong);
+    } else if (part) {
+      parent.appendChild(document.createTextNode(part));
+    }
+  });
+};
+
+const renderChatFormatted = (container, text) => {
+  const blocks = String(text || '').replace(/\r\n/g, '\n').split(/\n{2,}/);
+  blocks.forEach((block) => {
+    const lines = block.split('\n').filter((l) => l.trim() !== '');
+    if (!lines.length) return;
+    const isList = lines.every((l) => /^[-•]\s+/.test(l.trim()));
+    if (isList) {
+      const ul = document.createElement('ul');
+      ul.className = 'chat-ul';
+      lines.forEach((l) => {
+        const li = document.createElement('li');
+        appendInlineFormatted(li, l.trim().replace(/^[-•]\s+/, ''));
+        ul.appendChild(li);
+      });
+      container.appendChild(ul);
+    } else {
+      const p = document.createElement('p');
+      p.className = 'chat-p';
+      lines.forEach((l, idx) => {
+        if (/^[-•]\s+/.test(l.trim())) {
+          if (idx > 0) p.appendChild(document.createElement('br'));
+          p.appendChild(document.createTextNode('• '));
+          appendInlineFormatted(p, l.trim().replace(/^[-•]\s+/, ''));
+        } else {
+          if (idx > 0) p.appendChild(document.createElement('br'));
+          appendInlineFormatted(p, l);
+        }
+      });
+      container.appendChild(p);
+    }
+  });
+};
+
+const appendChatMsg = (text, who, links = [], quoteProduct = null) => {
   const box = $('#messages');
   if (!box) return;
   const div = document.createElement('div');
   div.className = 'msg ' + who;
-  div.textContent = text;
-  if (links && links.length) {
+  if (who === 'bot') {
+    renderChatFormatted(div, text);
+  } else {
+    div.textContent = text;
+  }
+  if ((links && links.length) || quoteProduct) {
     const linkRow = document.createElement('div');
     linkRow.className = 'msg-links';
-    links.forEach((lk) => {
+    if (quoteProduct && quoteProduct.name) {
+      const qBtn = document.createElement('button');
+      qBtn.type = 'button';
+      qBtn.className = 'msg-link msg-link-primary quote';
+      qBtn.dataset.product = quoteProduct.name;
+      qBtn.dataset.productId = quoteProduct.id || '';
+      qBtn.textContent = 'Request Quote →';
+      linkRow.appendChild(qBtn);
+    }
+    (links || []).forEach((lk) => {
+      if (lk.url === '#quote') {
+        const qBtn = document.createElement('button');
+        qBtn.type = 'button';
+        qBtn.className = 'msg-link msg-link-primary quote';
+        qBtn.dataset.product = '';
+        qBtn.textContent = lk.label;
+        linkRow.appendChild(qBtn);
+        return;
+      }
       const a = document.createElement('a');
       a.className = 'msg-link';
       a.href = lk.url;
@@ -250,18 +333,36 @@ const appendChatMsg = (text, who, links = []) => {
 };
 
 if ($('#chatToggle')) {
+  let chatBusy = false;
   $('#chatToggle').onclick = () => {
     $('#chat').hidden = !$('#chat').hidden;
     if (!$('#chat').hidden) $('#chatForm input[name=question]')?.focus();
   };
   $('#chatClose').onclick = () => { $('#chat').hidden = true; };
+  $('#chatClear')?.addEventListener('click', () => {
+    const box = $('#messages');
+    if (!box) return;
+    box.innerHTML = '';
+    appendChatMsg('**Hello! Welcome to SMART Tarpaulin.**\nAsk me about any product, 70–450 GSM grades, colors, bulk pricing, or our Ahmedabad sales desk.', 'bot');
+  });
 
   const sendChatQuestion = async (questionText) => {
     const form = $('#chatForm');
     const q = (questionText || '').trim();
-    if (!q || !form) return;
+    if (!q || !form || chatBusy) return;
+    chatBusy = true;
+    const sendBtn = form.querySelector('button[type="submit"], button');
+    if (sendBtn) sendBtn.disabled = true;
     appendChatMsg(q, 'user');
     form.question.value = '';
+
+    const box = $('#messages');
+    const typing = document.createElement('div');
+    typing.className = 'msg bot chat-typing';
+    typing.innerHTML = '<span></span><span></span><span></span>';
+    box?.appendChild(typing);
+    if (box) box.scrollTop = box.scrollHeight;
+
     const fd = new FormData(form);
     fd.set('question', q);
     try {
@@ -271,9 +372,15 @@ if ($('#chatToggle')) {
         headers: { 'X-Requested-With': 'fetch' }
       });
       const j = await r.json();
-      appendChatMsg(j.message || 'Please contact our team for details.', 'bot', j.links || []);
+      typing.remove();
+      appendChatMsg(j.message || 'Please contact our team for details.', 'bot', j.links || [], j.quote_product || null);
     } catch {
+      typing.remove();
       appendChatMsg('Unable to reach the assistant right now. Please contact our team directly.', 'bot');
+    } finally {
+      chatBusy = false;
+      if (sendBtn) sendBtn.disabled = false;
+      form.question?.focus();
     }
   };
 

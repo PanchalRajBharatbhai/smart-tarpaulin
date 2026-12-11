@@ -2,8 +2,10 @@
 require '../config/bootstrap.php';
 header('Content-Type: application/json; charset=utf-8');
 
+rate('search_api', 0, 60, 1);
+
 $q = trim((string)($_GET['q'] ?? ''));
-$q = mb_substr(preg_replace('/[\x00-\x1F\x7F]/u', '', $q), 0, 120, 'UTF-8');
+$q = mb_substr(preg_replace('/[\x00-\x1F\x7F]/u', '', $q), 0, 100, 'UTF-8');
 $ql = mb_strtolower($q, 'UTF-8');
 
 $d = data();

@@ -209,7 +209,7 @@ function product_thumbs(array $item): array
             <input type="hidden" name="page" value="products">
             <div class="search-box">
                 <svg class="search-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-                <input id="globalSearch" name="q" type="search" autocomplete="off" placeholder="Search tarpaulin, GSM..." value="<?= e($_GET['q'] ?? '') ?>" aria-label="Search products">
+                <input id="globalSearch" name="q" type="search" maxlength="100" autocomplete="off" placeholder="Search tarpaulin, GSM..." value="<?= e($_GET['q'] ?? '') ?>" aria-label="Search products">
                 <div class="search-suggest" id="globalSuggest" hidden></div>
             </div>
         </form>
@@ -582,7 +582,7 @@ function product_thumbs(array $item): array
             <div class="shop-controls">
                 <div class="search-box shop-search-box">
                     <svg class="search-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-                    <input id="filter" type="search" autocomplete="off" value="<?= e($_GET['q'] ?? '') ?>" placeholder="Search GSM, color, name...">
+                    <input id="filter" type="search" maxlength="100" autocomplete="off" value="<?= e($_GET['q'] ?? '') ?>" placeholder="Search GSM, color, name...">
                     <div class="search-suggest" id="shopSuggest" hidden></div>
                 </div>
                 <select id="sortSelect" aria-label="Sort products">
@@ -673,7 +673,7 @@ function product_thumbs(array $item): array
                     <div class="pd-buy-row">
                         <div class="qty-box">
                             <button type="button" id="qtyMinus" aria-label="Decrease quantity">−</button>
-                            <input id="qtyVal" type="number" min="1" value="1" aria-label="Quantity">
+                            <input id="qtyVal" type="number" min="1" max="100000" value="1" aria-label="Quantity">
                             <button type="button" id="qtyPlus" aria-label="Increase quantity">+</button>
                         </div>
                         <button type="button" class="btn" id="pdQuoteBtn" data-product="<?= e($p['name']) ?>" data-product-id="<?= e($p['id']) ?>">Request Quotation →</button>
@@ -810,11 +810,11 @@ function product_thumbs(array $item): array
                 <div class="form-grid">
                     <div class="field">
                         <label for="cName">Full Name <span class="req-mark">*</span></label>
-                        <input id="cName" name="name" type="text" required minlength="2" maxlength="120" autocomplete="name" placeholder="e.g. Rajesh Patel">
+                        <input id="cName" name="name" type="text" required minlength="2" maxlength="100" autocomplete="name" placeholder="e.g. Rajesh Patel">
                     </div>
                     <div class="field">
                         <label for="cCompany">Company / Organization</label>
-                        <input id="cCompany" name="company" type="text" maxlength="140" autocomplete="organization" placeholder="Optional">
+                        <input id="cCompany" name="company" type="text" maxlength="120" autocomplete="organization" placeholder="Optional">
                     </div>
                     <div class="field">
                         <label for="cEmail">Email Address <span class="req-mark">*</span></label>
@@ -822,41 +822,44 @@ function product_thumbs(array $item): array
                     </div>
                     <div class="field">
                         <label for="cPhone">Phone Number <span class="req-mark">*</span></label>
-                        <input id="cPhone" name="phone" type="tel" required minlength="7" maxlength="20" pattern="[\d\s+\-()]{7,20}" title="Enter a valid 7 to 15 digit phone number" autocomplete="tel" inputmode="tel" placeholder="+91 98765 43210">
+                        <input id="cPhone" name="phone" type="tel" required minlength="7" maxlength="20" pattern="[\d\s+\-().]{7,20}" title="Enter a valid 7 to 15 digit phone number" autocomplete="tel" inputmode="tel" placeholder="+91 98765 43210">
                     </div>
                     <div class="loc-grid">
                         <div class="field">
                             <label for="cCity">City <span class="req-mark">*</span></label>
-                            <input id="cCity" name="city" type="text" required minlength="2" maxlength="100" autocomplete="address-level2" placeholder="e.g. Ahmedabad / Dubai">
+                            <input id="cCity" name="city" type="text" required minlength="2" maxlength="80" autocomplete="address-level2" placeholder="e.g. Ahmedabad / Dubai">
                         </div>
                         <div class="field">
                             <label for="cState">State / Province <span class="req-mark">*</span></label>
-                            <input id="cState" name="state" type="text" required minlength="2" maxlength="100" autocomplete="address-level1" placeholder="e.g. Gujarat">
+                            <input id="cState" name="state" type="text" required minlength="2" maxlength="80" autocomplete="address-level1" placeholder="e.g. Gujarat">
                         </div>
                         <div class="field">
                             <label for="cCountry">Country <span class="req-mark">*</span></label>
-                            <input id="cCountry" name="country" type="text" list="countryOptions" required minlength="2" maxlength="100" autocomplete="country-name" placeholder="Select or type country">
+                            <input id="cCountry" name="country" type="text" list="countryOptions" required minlength="2" maxlength="80" autocomplete="country-name" placeholder="Select or type country">
                         </div>
                     </div>
                     <div class="field">
                         <label for="cProduct">Product Interested In</label>
-                        <input id="cProduct" name="product" type="text" list="productOptions" maxlength="160" placeholder="Select or type product">
+                        <input id="cProduct" name="product" type="text" list="productOptions" maxlength="120" placeholder="Select or type product">
                     </div>
                     <div class="field">
                         <label for="cGsm">GSM Grade / Pack</label>
-                        <input id="cGsm" name="gsm" type="text" list="gsmOptions" maxlength="80" placeholder="e.g. 200 GSM / Bulk Pack">
+                        <input id="cGsm" name="gsm" type="text" list="gsmOptions" maxlength="60" placeholder="e.g. 200 GSM / Bulk Pack">
                     </div>
                     <div class="field">
                         <label for="cSize">Product Size / Dimensions</label>
-                        <input id="cSize" name="size" type="text" list="sizeOptions" maxlength="120" placeholder="e.g. 18 x 24 ft / Custom">
+                        <input id="cSize" name="size" type="text" list="sizeOptions" maxlength="100" placeholder="e.g. 18 x 24 ft / Custom">
                     </div>
                     <div class="field">
                         <label for="cQty">Quantity</label>
-                        <input id="cQty" name="quantity" type="text" maxlength="120" placeholder="e.g. 50 pcs / 500 kg">
+                        <input id="cQty" name="quantity" type="text" maxlength="80" placeholder="e.g. 50 pcs / 500 kg">
                     </div>
                     <div class="field full">
-                        <label for="cMsg">Requirements / Message <span class="req-mark">*</span></label>
-                        <textarea id="cMsg" name="message" required minlength="5" maxlength="3000" placeholder="Share required dimensions, GSM grade, color preference or delivery city..."></textarea>
+                        <div class="field-head-row">
+                            <label for="cMsg">Requirements / Message <span class="req-mark">*</span></label>
+                            <span class="char-count" data-for="cMsg">0 / 2000</span>
+                        </div>
+                        <textarea id="cMsg" name="message" required minlength="5" maxlength="2000" placeholder="Share required dimensions, GSM grade, color preference or delivery city..."></textarea>
                     </div>
                 </div>
                 <button type="submit" class="btn btn-full">Submit enquiry →</button>
@@ -931,7 +934,7 @@ function product_thumbs(array $item): array
                 <h4>Quick Quote</h4>
                 <p class="foot-meta">Enter your email to pre-fill a quotation request with our team.</p>
                 <form class="foot-sub" id="footQuoteForm">
-                    <input type="email" id="footEmail" placeholder="Enter Your Email Address" required aria-label="Email address for quick quote">
+                    <input type="email" id="footEmail" maxlength="160" placeholder="Enter Your Email Address" required aria-label="Email address for quick quote">
                     <button type="submit">ENQUIRE</button>
                 </form>
                 <small>Application and product images are AI-generated illustrations. Confirm specifications, pricing and company details with Mamta Tarpaulin before ordering.</small>
@@ -1010,11 +1013,11 @@ function product_thumbs(array $item): array
         <div class="form-grid">
             <div class="field">
                 <label for="mName">Full Name <span class="req-mark">*</span></label>
-                <input id="mName" name="name" type="text" required minlength="2" maxlength="120" autocomplete="name" placeholder="e.g. Rajesh Patel">
+                <input id="mName" name="name" type="text" required minlength="2" maxlength="100" autocomplete="name" placeholder="e.g. Rajesh Patel">
             </div>
             <div class="field">
                 <label for="mCompany">Company</label>
-                <input id="mCompany" name="company" type="text" maxlength="140" autocomplete="organization" placeholder="Optional">
+                <input id="mCompany" name="company" type="text" maxlength="120" autocomplete="organization" placeholder="Optional">
             </div>
             <div class="field">
                 <label for="mEmail">Email Address <span class="req-mark">*</span></label>
@@ -1022,41 +1025,44 @@ function product_thumbs(array $item): array
             </div>
             <div class="field">
                 <label for="mPhone">Phone Number <span class="req-mark">*</span></label>
-                <input id="mPhone" name="phone" type="tel" required minlength="7" maxlength="20" pattern="[\d\s+\-()]{7,20}" title="Enter a valid 7 to 15 digit phone number" autocomplete="tel" inputmode="tel" placeholder="+91 98765 43210">
+                <input id="mPhone" name="phone" type="tel" required minlength="7" maxlength="20" pattern="[\d\s+\-().]{7,20}" title="Enter a valid 7 to 15 digit phone number" autocomplete="tel" inputmode="tel" placeholder="+91 98765 43210">
             </div>
             <div class="loc-grid">
                 <div class="field">
                     <label for="mCity">City <span class="req-mark">*</span></label>
-                    <input id="mCity" name="city" type="text" required minlength="2" maxlength="100" autocomplete="address-level2" placeholder="e.g. Ahmedabad / Dubai">
+                    <input id="mCity" name="city" type="text" required minlength="2" maxlength="80" autocomplete="address-level2" placeholder="e.g. Ahmedabad / Dubai">
                 </div>
                 <div class="field">
                     <label for="mState">State / Province <span class="req-mark">*</span></label>
-                    <input id="mState" name="state" type="text" required minlength="2" maxlength="100" autocomplete="address-level1" placeholder="e.g. Gujarat">
+                    <input id="mState" name="state" type="text" required minlength="2" maxlength="80" autocomplete="address-level1" placeholder="e.g. Gujarat">
                 </div>
                 <div class="field">
                     <label for="mCountry">Country <span class="req-mark">*</span></label>
-                    <input id="mCountry" name="country" type="text" list="countryOptions" required minlength="2" maxlength="100" autocomplete="country-name" placeholder="Select or type country">
+                    <input id="mCountry" name="country" type="text" list="countryOptions" required minlength="2" maxlength="80" autocomplete="country-name" placeholder="Select or type country">
                 </div>
             </div>
             <div class="field">
                 <label for="mProduct">Product</label>
-                <input id="mProduct" name="product" type="text" list="productOptions" maxlength="160" placeholder="Select or type product">
+                <input id="mProduct" name="product" type="text" list="productOptions" maxlength="120" placeholder="Select or type product">
             </div>
             <div class="field">
                 <label for="mGsm">GSM Grade / Pack</label>
-                <input id="mGsm" name="gsm" type="text" list="gsmOptions" maxlength="80" placeholder="e.g. 200 GSM / Bulk Pack">
+                <input id="mGsm" name="gsm" type="text" list="gsmOptions" maxlength="60" placeholder="e.g. 200 GSM / Bulk Pack">
             </div>
             <div class="field">
                 <label for="mSize">Product Size / Dimensions</label>
-                <input id="mSize" name="size" type="text" list="sizeOptions" maxlength="120" placeholder="e.g. 18 x 24 ft / Custom">
+                <input id="mSize" name="size" type="text" list="sizeOptions" maxlength="100" placeholder="e.g. 18 x 24 ft / Custom">
             </div>
             <div class="field">
                 <label for="mQty">Quantity</label>
-                <input id="mQty" name="quantity" type="text" maxlength="120" placeholder="e.g. 100 pcs / 500 kg">
+                <input id="mQty" name="quantity" type="text" maxlength="80" placeholder="e.g. 100 pcs / 500 kg">
             </div>
             <div class="field full">
-                <label for="mMsg">Requirements <span class="req-mark">*</span></label>
-                <textarea id="mMsg" name="message" required minlength="5" maxlength="3000" placeholder="Mention dimensions, GSM grade, color preference or delivery location..."></textarea>
+                <div class="field-head-row">
+                    <label for="mMsg">Requirements <span class="req-mark">*</span></label>
+                    <span class="char-count" data-for="mMsg">0 / 2000</span>
+                </div>
+                <textarea id="mMsg" name="message" required minlength="5" maxlength="2000" placeholder="Mention dimensions, GSM grade, color preference or delivery location..."></textarea>
             </div>
         </div>
         <button type="submit" class="btn btn-full">Submit enquiry →</button>
@@ -1098,7 +1104,7 @@ function product_thumbs(array $item): array
             </div>
             <div class="field">
                 <label for="rName">Your Name <span class="req-mark">*</span></label>
-                <input id="rName" name="name" type="text" required minlength="2" maxlength="120" autocomplete="name" placeholder="e.g. Sureshbhai Desai">
+                <input id="rName" name="name" type="text" required minlength="2" maxlength="100" autocomplete="name" placeholder="e.g. Sureshbhai Desai">
             </div>
             <div class="field">
                 <label for="rCompany">Company / City</label>
@@ -1106,11 +1112,14 @@ function product_thumbs(array $item): array
             </div>
             <div class="field full">
                 <label for="rProduct">Product Purchased</label>
-                <input id="rProduct" name="product" type="text" list="productOptions" maxlength="160" placeholder="Optional (e.g. SMART Rain Poncho)">
+                <input id="rProduct" name="product" type="text" list="productOptions" maxlength="120" placeholder="Optional (e.g. SMART Rain Poncho)">
             </div>
             <div class="field full">
-                <label for="rMsg">Share Your Experience <span class="req-mark">*</span></label>
-                <textarea id="rMsg" name="message" required minlength="5" maxlength="1500" placeholder="Tell us about waterproofing, material strength, finishing or delivery service..."></textarea>
+                <div class="field-head-row">
+                    <label for="rMsg">Share Your Experience <span class="req-mark">*</span></label>
+                    <span class="char-count" data-for="rMsg">0 / 1200</span>
+                </div>
+                <textarea id="rMsg" name="message" required minlength="5" maxlength="1200" placeholder="Tell us about waterproofing, material strength, finishing or delivery service..."></textarea>
             </div>
         </div>
         <button type="submit" class="btn btn-full">Post review →</button>
@@ -1141,26 +1150,30 @@ $robotSvg = '<svg width="34" height="34" viewBox="0 0 48 48" fill="none" xmlns="
         <div class="chat-head-id">
             <div class="chat-avatar"><?= $robotSvg ?></div>
             <div>
-                <h3>SMART AI Assistant</h3>
-                <span>Online · Product &amp; quote help</span>
+                <h3>SMART Sales Assistant</h3>
+                <span>Online · Product &amp; B2B quote help</span>
             </div>
         </div>
-        <button class="close" id="chatClose" aria-label="Close">×</button>
+        <div class="chat-head-actions">
+            <button type="button" class="chat-reset-btn" id="chatClear" title="Clear chat">Reset</button>
+            <button type="button" class="close" id="chatClose" aria-label="Close">×</button>
+        </div>
     </div>
     <div class="chat-body">
         <div id="messages" aria-live="polite">
-            <div class="msg bot">Hello! Welcome to SMART Tarpaulin. Ask me about any product, GSM grade, color, pricing, or our Ahmedabad contact details.</div>
+            <div class="msg bot"><strong>Hello! Welcome to SMART Tarpaulin.</strong><br>Ask me about any product, 70–450 GSM grades, colors, bulk pricing, or our Ahmedabad sales desk.</div>
         </div>
         <div class="chat-chips" id="chatChips">
             <button type="button" class="chat-chip" data-q="Tell me about SMART Rain Poncho">Rain Poncho</button>
             <button type="button" class="chat-chip" data-q="Show all products and prices">All Products</button>
+            <button type="button" class="chat-chip" data-q="Bulk order &amp; custom sizes">Bulk &amp; Custom</button>
             <button type="button" class="chat-chip" data-q="What GSM grades and colors are available?">GSM &amp; Colors</button>
-            <button type="button" class="chat-chip" data-q="Share contact number and Ahmedabad address">Contact &amp; Address</button>
+            <button type="button" class="chat-chip" data-q="Share contact number and Ahmedabad address">Contact</button>
         </div>
         <form id="chatForm">
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
-            <input name="question" required autocomplete="off" placeholder="Ask about products, GSM, price...">
-            <button class="btn">Send</button>
+            <input name="question" required maxlength="500" autocomplete="off" placeholder="Ask about products, GSM, bulk price...">
+            <button type="submit" class="btn">Send</button>
         </form>
     </div>
 </div>

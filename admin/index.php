@@ -1,5 +1,6 @@
 <?php
 require '../config/bootstrap.php';
+require_once ROOT . '/config/mailer.php';
 admin_only();
 $adminUser = current_admin();
 
@@ -76,11 +77,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
     try {
         if ($action === 'save_product') {
-            $name = val('name');
+            $name = val('name', 140);
             if (!$name) {
                 throw new RuntimeException('Product name is required.');
             }
-            $image = val('image');
+            $image = val('image', 180);
             if (!preg_match('~^(?:uploads/)?[a-zA-Z0-9_-]+\.(webp|jpg|jpeg|png)$~', $image)) {
                 $image = 'waterproof.webp';
             }
@@ -88,9 +89,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $image = $uploaded;
             }
             $presetColors = array_map('trim', (array)($_POST['preset_colors'] ?? []));
-            $customColors = val('custom_colors', 500);
+            $customColors = val('custom_colors', 400);
             $mergedColorStr = implode(', ', array_filter(array_merge($presetColors, [$customColors])));
-            $parsedColors = $mergedColorStr !== '' ? parse_product_colors($mergedColorStr, val('category') ?: 'General') : [];
+            $parsedColors = $mergedColorStr !== '' ? parse_product_colors($mergedColorStr, val('category', 60) ?: 'General') : [];
             $savedColors = implode(', ', array_map(function ($c) {
                 $palette = color_palette();
                 return isset($palette[$c['name']]) && strtolower($palette[$c['name']]) === strtolower($c['hex'])
@@ -101,15 +102,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $row = [
                 'id' => $id ?: uid(),
                 'name' => $name,
-                'description' => val('description', 3000),
-                'category' => val('category') ?: 'General',
-                'material' => val('material'),
-                'gsm' => val('gsm'),
-                'gsm_options' => val('gsm_options', 500),
+                'description' => val('description', 2500),
+                'category' => val('category', 60) ?: 'General',
+                'material' => val('material', 80),
+                'gsm' => val('gsm', 60),
+                'gsm_options' => val('gsm_options', 400),
                 'colors' => $savedColors,
-                'listed_price' => val('listed_price') ?: 'Quote',
-                'brand' => val('brand'),
-                'availability' => val('availability') ?: 'Confirm',
+                'listed_price' => val('listed_price', 80) ?: 'Quote',
+                'brand' => val('brand', 80),
+                'availability' => val('availability', 120) ?: 'Confirm',
                 'image' => $image,
                 'published' => isset($_POST['published']),
             ];
@@ -124,11 +125,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             }, true);
             $_SESSION['flash'] = 'Product saved successfully.';
         } elseif ($action === 'save_gallery') {
-            $name = val('name');
+            $name = val('name', 120);
             if (!$name) {
                 throw new RuntimeException('Application title is required.');
             }
-            $image = val('image');
+            $image = val('image', 180);
             if (!preg_match('~^(?:uploads/)?[a-zA-Z0-9_-]+\.(webp|jpg|jpeg|png)$~', $image)) {
                 $image = 'truck.webp';
             }
@@ -138,7 +139,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $row = [
                 'id' => $id ?: uid(),
                 'name' => $name,
-                'description' => val('description', 500),
+                'description' => val('description', 400),
                 'image' => $image,
             ];
             store(function (&$d) use ($row) {
@@ -151,48 +152,166 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $d['gallery'][] = $row;
             }, true);
             $_SESSION['flash'] = 'Gallery item saved.';
-        } elseif ($action === 'change_credentials') {
-            $currentPassword = (string)($_POST['current_password'] ?? '');
-            $newEmail = val('new_email', 160);
-            $newPassword = (string)($_POST['new_password'] ?? '');
-            $confirmPassword = (string)($_POST['confirm_password'] ?? '');
+        } elseif ($action === 'save_brevo') {
+            $newKey = trim(val('brevo_api_key', 220));
+            $fromEmail = safe_email((string)($_POST['brevo_from_email'] ?? ''), 160);
+            $fromName = val('brevo_from_name', 100) ?: 'SMART Tarpaulin';
+            $notifyEmailRaw = trim((string)($_POST['admin_notify_email'] ?? ''));
+            $notifyEmail = $notifyEmailRaw === '' ? '' : safe_email($notifyEmailRaw, 160);
+            $ackEnabled = isset($_POST['brevo_ack_enabled']) ? '1' : '0';
 
-            if (!password_verify(substr($currentPassword, 0, 500), $adminUser['password'])) {
+            if ($fromEmail === '') {
+                throw new RuntimeException('Please enter a valid Brevo verified Sender Email address.');
+            }
+            if ($notifyEmailRaw !== '' && $notifyEmail === '') {
+                throw new RuntimeException('Admin Notification Email is invalid.');
+            }
+
+            store(function (&$d) use ($newKey, $fromEmail, $fromName, $notifyEmail, $ackEnabled) {
+                if ($newKey !== '') {
+                    $d['settings']['brevo_api_key'] = $newKey;
+                }
+                $d['settings']['brevo_from_email'] = $fromEmail;
+                $d['settings']['brevo_from_name'] = $fromName;
+                $d['settings']['admin_notify_email'] = $notifyEmail;
+                $d['settings']['brevo_ack_enabled'] = $ackEnabled;
+            }, true);
+            $_SESSION['flash'] = 'Brevo transactional mail settings saved.';
+        } elseif ($action === 'test_brevo') {
+            rate('brevo_test', 10, 5, 15, (string)$adminUser['id']);
+            $toEmail = safe_email((string)($_POST['test_to_email'] ?? $adminUser['email']), 160);
+            if ($toEmail === '') {
+                throw new RuntimeException('Please enter a valid recipient email for the test mail.');
+            }
+            $dLatest = data();
+            if (!BrevoMailer::isConfigured($dLatest)) {
+                throw new RuntimeException('Save your Brevo API Key and Sender Email first.');
+            }
+            $html = mail_tpl_security_notice('Brevo Email Test Successful', 'Your SMART Tarpaulin transactional email integration with Brevo v3 API is working properly.');
+            $ok = BrevoMailer::sendSync($toEmail, 'SMART Admin', 'Test Email — SMART Tarpaulin Brevo Setup', $html, null, ['test-email'], $dLatest);
+            if (!$ok) {
+                throw new RuntimeException('Brevo test failed: ' . (BrevoMailer::$lastError ?: 'Unknown API error'));
+            }
+            $_SESSION['flash'] = 'Test email sent successfully to ' . $toEmail . '.';
+        } elseif ($action === 'request_email_change') {
+            rate('admin_email_change_req', 3, 5, 15, (string)$adminUser['id']);
+            $currentPassword = mb_substr((string)($_POST['current_password'] ?? ''), 0, 128, 'UTF-8');
+            $newEmail = safe_email((string)($_POST['new_email'] ?? ''), 160);
+
+            if (!password_verify($currentPassword, (string)$adminUser['password'])) {
                 throw new RuntimeException('Current password is incorrect.');
             }
-            if (!filter_var($newEmail, FILTER_VALIDATE_EMAIL)) {
-                throw new RuntimeException('Please enter a valid login email address.');
+            if ($newEmail === '') {
+                throw new RuntimeException('Please enter a valid new email address.');
             }
-            if ($newPassword !== '') {
-                if (strlen($newPassword) < 12) {
-                    throw new RuntimeException('New password must be at least 12 characters.');
-                }
-                if (!hash_equals($newPassword, $confirmPassword)) {
-                    throw new RuntimeException('New password and confirmation do not match.');
+            if (strtolower($newEmail) === strtolower((string)$adminUser['email'])) {
+                throw new RuntimeException('New email address is the same as your current login email.');
+            }
+            $dCheck = data();
+            foreach ($dCheck['admins'] as $a) {
+                if ($a['id'] !== $adminUser['id'] && strtolower((string)$a['email']) === strtolower($newEmail)) {
+                    throw new RuntimeException('Another administrator already uses this email.');
                 }
             }
+
+            if (BrevoMailer::isConfigured($dCheck)) {
+                $issued = otp_issue($newEmail, 'email_change', 10, 5, 15);
+                if (!$issued['ok']) {
+                    throw new RuntimeException($issued['message']);
+                }
+                if (!BrevoMailer::sendEmailChangeOtp($newEmail, (string)$issued['otp'], $dCheck)) {
+                    throw new RuntimeException('Could not send OTP to ' . $newEmail . '. ' . (BrevoMailer::$lastError ?: 'Check Brevo configuration.'));
+                }
+                $_SESSION['pending_admin_email'] = $newEmail;
+                $_SESSION['flash'] = 'A 6-digit verification OTP has been sent to ' . $newEmail . '. Enter it below to confirm your email change.';
+            } else {
+                $oldEmail = (string)$adminUser['email'];
+                $adminId = $adminUser['id'];
+                store(function (&$d) use ($adminId, $newEmail) {
+                    foreach ($d['admins'] as &$a) {
+                        if ($a['id'] === $adminId) {
+                            $a['email'] = $newEmail;
+                            return;
+                        }
+                    }
+                }, true);
+                unset($_SESSION['pending_admin_email']);
+                session_regenerate_id(true);
+                $_SESSION['csrf'] = bin2hex(random_bytes(32));
+                $_SESSION['flash'] = 'Admin login email updated to ' . $newEmail . '. (Tip: configure Brevo below to enable 6-digit OTP verification for future email changes.)';
+            }
+        } elseif ($action === 'confirm_email_change') {
+            $pendingEmail = (string)($_SESSION['pending_admin_email'] ?? '');
+            $otp = preg_replace('/\D+/', '', val('otp', 10));
+            if ($pendingEmail === '') {
+                throw new RuntimeException('No pending email change request found. Please start again.');
+            }
+            $verify = otp_verify($pendingEmail, 'email_change', $otp, 5, 15);
+            if (!$verify['ok']) {
+                throw new RuntimeException($verify['message']);
+            }
+            $oldEmail = (string)$adminUser['email'];
             $adminId = $adminUser['id'];
-            store(function (&$d) use ($adminId, $newEmail, $newPassword) {
+            store(function (&$d) use ($adminId, $pendingEmail) {
                 foreach ($d['admins'] as &$a) {
-                    if ($a['id'] !== $adminId && strtolower($a['email']) === strtolower($newEmail)) {
-                        throw new RuntimeException('Another admin already uses this email.');
+                    if ($a['id'] !== $adminId && strtolower((string)$a['email']) === strtolower($pendingEmail)) {
+                        throw new RuntimeException('Another administrator already uses this email.');
                     }
                 }
                 foreach ($d['admins'] as &$a) {
                     if ($a['id'] === $adminId) {
-                        $a['email'] = $newEmail;
-                        if ($newPassword !== '') {
-                            $a['password'] = password_hash($newPassword, PASSWORD_DEFAULT);
-                        }
+                        $a['email'] = $pendingEmail;
                         return;
                     }
                 }
             }, true);
+            unset($_SESSION['pending_admin_email']);
             session_regenerate_id(true);
             $_SESSION['csrf'] = bin2hex(random_bytes(32));
-            $_SESSION['flash'] = $newPassword !== ''
-                ? 'Admin login email and password updated successfully.'
-                : 'Admin login email updated successfully.';
+            BrevoMailer::sendSecurityNotice(
+                $oldEmail,
+                'Admin Login Email Changed',
+                "Your SMART Tarpaulin Admin login email was changed from {$oldEmail} to {$pendingEmail}.",
+                data()
+            );
+            $_SESSION['flash'] = 'Admin login email verified and updated to ' . $pendingEmail . '.';
+        } elseif ($action === 'cancel_email_change') {
+            unset($_SESSION['pending_admin_email']);
+            $_SESSION['flash'] = 'Pending email change cancelled.';
+        } elseif ($action === 'change_password' || $action === 'change_credentials') {
+            rate('admin_pw_change', 2, 5, 15, (string)$adminUser['id']);
+            $currentPassword = mb_substr((string)($_POST['current_password'] ?? ''), 0, 128, 'UTF-8');
+            $newPassword = mb_substr((string)($_POST['new_password'] ?? ''), 0, 128, 'UTF-8');
+            $confirmPassword = mb_substr((string)($_POST['confirm_password'] ?? ''), 0, 128, 'UTF-8');
+
+            if (!password_verify($currentPassword, (string)$adminUser['password'])) {
+                throw new RuntimeException('Current password is incorrect.');
+            }
+            if (strlen($newPassword) < 12 || strlen($newPassword) > 128) {
+                throw new RuntimeException('New password must be between 12 and 128 characters.');
+            }
+            if (!hash_equals($newPassword, $confirmPassword)) {
+                throw new RuntimeException('New password and confirmation do not match.');
+            }
+            $adminId = $adminUser['id'];
+            store(function (&$d) use ($adminId, $newPassword) {
+                foreach ($d['admins'] as &$a) {
+                    if ($a['id'] === $adminId) {
+                        $a['password'] = password_hash($newPassword, PASSWORD_DEFAULT);
+                        return;
+                    }
+                }
+            }, true);
+            rate_limit_reset('admin_login', (string)$adminUser['email']);
+            session_regenerate_id(true);
+            $_SESSION['csrf'] = bin2hex(random_bytes(32));
+            BrevoMailer::sendSecurityNotice(
+                (string)$adminUser['email'],
+                'Admin Password Updated',
+                'Your SMART Tarpaulin Admin password was updated from Settings & Security.',
+                data()
+            );
+            $_SESSION['flash'] = 'Admin password updated successfully.';
         } elseif (in_array($action, ['delete_product', 'delete_gallery', 'delete_review', 'approve_review', 'status', 'delete_enquiry', 'settings'], true)) {
             store(function (&$d) use ($action, $id) {
                 if ($action === 'delete_product') {
@@ -225,13 +344,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     $d['enquiries'] = array_values(array_filter($d['enquiries'], fn($enq) => $enq['id'] !== $id));
                 }
                 if ($action === 'settings') {
-                    $email = val('email', 160);
-                    if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                    $email = trim((string)($_POST['email'] ?? ''));
+                    $cleanEmail = $email === '' ? '' : safe_email($email, 160);
+                    if ($email !== '' && $cleanEmail === '') {
                         throw new RuntimeException('Please enter a valid public contact email or leave it empty.');
                     }
-                    foreach (['phone', 'email', 'address', 'hours'] as $k) {
-                        $d['settings'][$k] = val($k, 500);
-                    }
+                    $d['settings']['phone'] = val('phone', 30);
+                    $d['settings']['email'] = $cleanEmail;
+                    $d['settings']['hours'] = val('hours', 160);
+                    $d['settings']['address'] = val('address', 300);
                 }
             }, true);
             $_SESSION['flash'] = 'Changes saved.';
@@ -393,19 +514,19 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                     <input type="hidden" name="id" value="<?= e($edit['id'] ?? '') ?>">
 
                     <label>Product Name *
-                        <input name="name" required value="<?= e($edit['name'] ?? '') ?>" placeholder="e.g. HDPE Tarpaulin">
+                        <input name="name" required maxlength="140" value="<?= e($edit['name'] ?? '') ?>" placeholder="e.g. HDPE Tarpaulin">
                     </label>
                     <label>Category
-                        <input name="category" value="<?= e($edit['category'] ?? '') ?>" placeholder="e.g. Waterproof, HDPE, Rainwear">
+                        <input name="category" maxlength="60" value="<?= e($edit['category'] ?? '') ?>" placeholder="e.g. Waterproof, HDPE, Rainwear">
                     </label>
                     <label>Material
-                        <input name="material" value="<?= e($edit['material'] ?? '') ?>" placeholder="e.g. PP, HDPE, LDPE">
+                        <input name="material" maxlength="80" value="<?= e($edit['material'] ?? '') ?>" placeholder="e.g. PP, HDPE, LDPE">
                     </label>
                     <label>GSM Range Label
-                        <input name="gsm" value="<?= e($edit['gsm'] ?? '') ?>" placeholder="e.g. 70–450 or Lightweight">
+                        <input name="gsm" maxlength="60" value="<?= e($edit['gsm'] ?? '') ?>" placeholder="e.g. 70–450 or Lightweight">
                     </label>
                     <label class="full">Selectable GSM / Pack Options (comma-separated, shown as pills on product page)
-                        <input name="gsm_options" value="<?= e($editGsmOpts) ?>" placeholder="e.g. 90 GSM, 120 GSM, 200 GSM, 300 GSM, 450 GSM">
+                        <input name="gsm_options" maxlength="400" value="<?= e($editGsmOpts) ?>" placeholder="e.g. 90 GSM, 120 GSM, 200 GSM, 300 GSM, 450 GSM">
                     </label>
                     <div class="full">
                         <span style="display:block;font-size:14px;font-weight:600;margin-bottom:8px">Available Colors (check colors for this product)</span>
@@ -421,17 +542,17 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                             <?php endforeach; ?>
                         </div>
                         <label style="font-size:13px">Extra Custom Colors (optional, comma-separated e.g. <code>Olive:#556b2f, Maroon:#800000</code>)
-                            <input name="custom_colors" value="<?= e(implode(', ', $customColorList)) ?>" placeholder="Olive:#556b2f, Maroon:#800000">
+                            <input name="custom_colors" maxlength="400" value="<?= e(implode(', ', $customColorList)) ?>" placeholder="Olive:#556b2f, Maroon:#800000">
                         </label>
                     </div>
                     <label>Listed Price
-                        <input name="listed_price" value="<?= e($edit['listed_price'] ?? '') ?>" placeholder="e.g. 90 INR/kg or Request Quote">
+                        <input name="listed_price" maxlength="80" value="<?= e($edit['listed_price'] ?? '') ?>" placeholder="e.g. 90 INR/kg or Request Quote">
                     </label>
                     <label>Availability
-                        <input name="availability" value="<?= e($edit['availability'] ?? '') ?>" placeholder="e.g. In stock; confirm">
+                        <input name="availability" maxlength="120" value="<?= e($edit['availability'] ?? '') ?>" placeholder="e.g. In stock; confirm">
                     </label>
                     <label>Brand
-                        <input name="brand" value="<?= e($edit['brand'] ?? '') ?>" placeholder="SMART">
+                        <input name="brand" maxlength="80" value="<?= e($edit['brand'] ?? '') ?>" placeholder="SMART">
                     </label>
                     <label>Select Existing Image
                         <select name="image">
@@ -447,7 +568,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                         <input type="file" name="photo" accept="image/jpeg,image/png,image/webp">
                     </label>
                     <label class="full">Description
-                        <textarea name="description" placeholder="Product overview and intended applications"><?= e($edit['description'] ?? '') ?></textarea>
+                        <textarea name="description" maxlength="2500" placeholder="Product overview and intended applications"><?= e($edit['description'] ?? '') ?></textarea>
                     </label>
                     <div class="full" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
                         <label style="display:inline-flex;align-items:center;gap:8px;font-weight:600">
@@ -523,7 +644,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                     <input type="hidden" name="action" value="save_gallery">
                     <input type="hidden" name="id" value="<?= e($editG['id'] ?? '') ?>">
                     <label>Application Title *
-                        <input name="name" required value="<?= e($editG['name'] ?? '') ?>" placeholder="e.g. Farm pond lining">
+                        <input name="name" required maxlength="120" value="<?= e($editG['name'] ?? '') ?>" placeholder="e.g. Farm pond lining">
                     </label>
                     <label>Select Image
                         <select name="image">
@@ -539,7 +660,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                         <input type="file" name="photo" accept="image/jpeg,image/png,image/webp">
                     </label>
                     <label class="full">Description
-                        <textarea name="description" placeholder="Short caption describing application"><?= e($editG['description'] ?? '') ?></textarea>
+                        <textarea name="description" maxlength="400" placeholder="Short caption describing application"><?= e($editG['description'] ?? '') ?></textarea>
                     </label>
                     <div class="full" style="display:flex;gap:10px;justify-content:flex-end">
                         <?php if ($editG): ?><a class="btn outline" href="?tab=gallery">Cancel</a><?php endif; ?>
@@ -721,23 +842,31 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                 </div>
             </div>
 
-        <?php elseif ($tab === 'settings'): ?>
+        <?php elseif ($tab === 'settings'):
+            $brevoCfg = BrevoMailer::settings($d);
+            $brevoReady = BrevoMailer::isConfigured($d);
+            $hasStoredBrevoKey = trim((string)($d['settings']['brevo_api_key'] ?? '')) !== '' || $brevoCfg['api_key'] !== '';
+            $maskedKey = $hasStoredBrevoKey ? str_repeat('•', 12) . substr($brevoCfg['api_key'], -4) : '';
+            $pendingEmail = (string)($_SESSION['pending_admin_email'] ?? '');
+            $senderDomainWarn = $brevoCfg['from_email'] !== '' && preg_match('/@(gmail|yahoo|hotmail|outlook)\./i', $brevoCfg['from_email']);
+            ?>
             <div class="admin-panel">
-                <h2 style="font-size:22px;margin-top:0">Business &amp; Contact Settings</h2>
+                <small>PUBLIC CONTACT DETAILS</small>
+                <h2 style="font-size:22px;margin:4px 0 14px">Business &amp; Contact Settings</h2>
                 <form method="post" class="admin-form-grid">
                     <?php token(); ?>
                     <input type="hidden" name="action" value="settings">
                     <label>Phone Number
-                        <input name="phone" value="<?= e($d['settings']['phone'] ?? '') ?>">
+                        <input name="phone" maxlength="30" value="<?= e($d['settings']['phone'] ?? '') ?>" placeholder="+91 8306419365">
                     </label>
                     <label>Public Email
-                        <input name="email" type="email" value="<?= e($d['settings']['email'] ?? '') ?>" placeholder="sales@mamtatarpaulin.com">
+                        <input name="email" type="email" maxlength="160" value="<?= e($d['settings']['email'] ?? '') ?>" placeholder="sales@mamtatarpaulin.com">
                     </label>
                     <label class="full">Business Hours
-                        <input name="hours" value="<?= e($d['settings']['hours'] ?? '') ?>">
+                        <input name="hours" maxlength="160" value="<?= e($d['settings']['hours'] ?? '') ?>" placeholder="Mon–Sat, 10 AM–7 PM">
                     </label>
                     <label class="full">Address
-                        <input name="address" value="<?= e($d['settings']['address'] ?? '') ?>">
+                        <input name="address" maxlength="300" value="<?= e($d['settings']['address'] ?? '') ?>">
                     </label>
                     <div class="full">
                         <button class="btn">Save Contact Settings</button>
@@ -746,26 +875,130 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
             </div>
 
             <div class="admin-panel">
-                <small>SECURITY &amp; CREDENTIALS</small>
-                <h2 style="font-size:22px;margin:4px 0 8px">Change Admin Login ID &amp; Password</h2>
-                <p style="color:var(--muted);font-size:14px;margin-bottom:18px">Update your administrator email address, password (minimum 12 characters), or both. Leave the new password fields blank to keep your current password.</p>
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px">
+                    <div>
+                        <small>TRANSACTIONAL EMAIL (BREVO API v3)</small>
+                        <h2 style="font-size:22px;margin:4px 0 4px">Email Delivery &amp; Anti-Spam Configuration</h2>
+                    </div>
+                    <span class="badge <?= $brevoReady ? 'pub' : 'new' ?>"><?= $brevoReady ? '● Brevo Active' : 'Not Configured' ?></span>
+                </div>
+                <p style="color:var(--muted);font-size:14px;margin-bottom:16px">Configure Brevo to deliver instant enquiry/quote notifications, customer confirmation emails, and Admin OTP security codes reliably without spam blocking.</p>
+                <?php if ($senderDomainWarn): ?>
+                    <div class="admin-alert err" style="font-size:13px">
+                        <strong>Deliverability Warning:</strong> Using a free webmail sender (<code>@gmail.com</code> / <code>@yahoo.com</code>) can cause spam filtering or Brevo rejection. Use a verified domain sender (e.g. <code>noreply@yourdomain.com</code>).
+                    </div>
+                <?php endif; ?>
                 <form method="post" class="admin-form-grid">
                     <?php token(); ?>
-                    <input type="hidden" name="action" value="change_credentials">
-                    <label>Login Email (Admin ID) *
-                        <input type="email" name="new_email" required value="<?= e($adminUser['email'] ?? '') ?>">
+                    <input type="hidden" name="action" value="save_brevo">
+                    <label>Brevo API Key <?= $hasStoredBrevoKey ? '(saved: ' . e($maskedKey) . ')' : '' ?>
+                        <input type="password" name="brevo_api_key" maxlength="220" autocomplete="off" placeholder="<?= $hasStoredBrevoKey ? 'Leave blank to keep existing API key' : 'xkeysib-...' ?>">
                     </label>
-                    <label>Current Password *
-                        <input type="password" name="current_password" required placeholder="Verify current password">
+                    <label>Verified Sender Email *
+                        <input type="email" name="brevo_from_email" required maxlength="160" value="<?= e($brevoCfg['from_email']) ?>" placeholder="noreply@mamtatarpaulin.com">
                     </label>
-                    <label>New Password (optional, min 12 chars)
-                        <input type="password" name="new_password" minlength="12" placeholder="Leave blank to keep existing">
+                    <label>Sender Display Name
+                        <input type="text" name="brevo_from_name" maxlength="100" value="<?= e($brevoCfg['from_name']) ?>" placeholder="SMART Tarpaulin">
                     </label>
-                    <label>Confirm New Password
-                        <input type="password" name="confirm_password" minlength="12" placeholder="Repeat new password">
+                    <label>Admin Lead Notification Email
+                        <input type="email" name="admin_notify_email" maxlength="160" value="<?= e($brevoCfg['notify_email']) ?>" placeholder="Defaults to Admin &amp; Public email">
+                    </label>
+                    <div class="full" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+                        <label style="display:inline-flex;align-items:center;gap:8px;font-weight:600">
+                            <input style="width:auto;margin:0" type="checkbox" name="brevo_ack_enabled" <?= $brevoCfg['ack_enabled'] ? 'checked' : '' ?>>
+                            Send automatic confirmation email to customers on enquiry
+                        </label>
+                        <button class="btn">Save Brevo Settings</button>
+                    </div>
+                </form>
+
+                <?php if ($brevoReady): ?>
+                    <form method="post" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+                        <?php token(); ?>
+                        <input type="hidden" name="action" value="test_brevo">
+                        <input type="email" name="test_to_email" required maxlength="160" value="<?= e($adminUser['email'] ?? '') ?>" placeholder="Recipient email for test" style="max-width:280px;margin:0">
+                        <button class="btn outline">Send Test Email →</button>
+                    </form>
+                <?php endif; ?>
+            </div>
+
+            <div class="admin-panel">
+                <small>ACCOUNT IDENTITY</small>
+                <h2 style="font-size:22px;margin:4px 0 8px">Change Admin Login Email</h2>
+                <p style="color:var(--muted);font-size:14px;margin-bottom:18px">
+                    Current Login ID: <strong style="color:var(--navy)"><?= e($adminUser['email'] ?? '') ?></strong>.
+                    <?= $brevoReady ? 'Changing your email sends a 6-digit verification OTP to your new email address.' : 'Verify your current password to update your login email.' ?>
+                </p>
+
+                <?php if ($pendingEmail !== ''): ?>
+                    <div class="admin-alert" style="margin-bottom:16px">
+                        Verification code sent to <strong><?= e($pendingEmail) ?></strong> (valid for 10 minutes).
+                    </div>
+                    <form method="post" class="admin-form-grid">
+                        <?php token(); ?>
+                        <input type="hidden" name="action" value="confirm_email_change">
+                        <label>New Email Address
+                            <input type="email" value="<?= e($pendingEmail) ?>" disabled style="background:var(--surface)">
+                        </label>
+                        <label>6-Digit Verification OTP *
+                            <input class="otp-input" type="text" name="otp" required minlength="6" maxlength="6" pattern="\d{6}" inputmode="numeric" placeholder="000000">
+                        </label>
+                        <div class="full" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+                            <button class="btn">Verify OTP &amp; Update Email →</button>
+                        </div>
+                    </form>
+                    <form method="post" style="margin-top:10px">
+                        <?php token(); ?>
+                        <input type="hidden" name="action" value="cancel_email_change">
+                        <button class="btn-sm">Cancel Pending Change</button>
+                    </form>
+                <?php else: ?>
+                    <form method="post" class="admin-form-grid">
+                        <?php token(); ?>
+                        <input type="hidden" name="action" value="request_email_change">
+                        <label>New Login Email (Admin ID) *
+                            <input type="email" name="new_email" required maxlength="160" autocomplete="email" placeholder="new-admin@mamtatarpaulin.com">
+                        </label>
+                        <label>Current Password *
+                            <div class="pw-field">
+                                <input type="password" name="current_password" required maxlength="128" autocomplete="current-password" placeholder="Verify current password">
+                                <button type="button" class="pw-toggle" aria-label="Show password">Show</button>
+                            </div>
+                        </label>
+                        <div class="full">
+                            <button class="btn"><?= $brevoReady ? 'Send Verification OTP →' : 'Update Login Email' ?></button>
+                        </div>
+                    </form>
+                <?php endif; ?>
+            </div>
+
+            <div class="admin-panel">
+                <small>PASSWORD SECURITY</small>
+                <h2 style="font-size:22px;margin:4px 0 8px">Change Admin Password</h2>
+                <p style="color:var(--muted);font-size:14px;margin-bottom:18px">Choose a strong password between 12 and 128 characters. Updating your password resets any active login lockouts.</p>
+                <form method="post" class="admin-form-grid">
+                    <?php token(); ?>
+                    <input type="hidden" name="action" value="change_password">
+                    <label class="full">Current Password *
+                        <div class="pw-field">
+                            <input type="password" name="current_password" required maxlength="128" autocomplete="current-password" placeholder="Enter current password">
+                            <button type="button" class="pw-toggle" aria-label="Show password">Show</button>
+                        </div>
+                    </label>
+                    <label>New Password (12–128 chars) *
+                        <div class="pw-field">
+                            <input type="password" name="new_password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="Minimum 12 characters">
+                            <button type="button" class="pw-toggle" aria-label="Show password">Show</button>
+                        </div>
+                    </label>
+                    <label>Confirm New Password *
+                        <div class="pw-field">
+                            <input type="password" name="confirm_password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="Repeat new password">
+                            <button type="button" class="pw-toggle" aria-label="Show password">Show</button>
+                        </div>
                     </label>
                     <div class="full">
-                        <button class="btn">Update Login Credentials</button>
+                        <button class="btn">Update Admin Password</button>
                     </div>
                 </form>
             </div>
@@ -829,6 +1062,16 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
   if (!mainEl || !sideEl) return;
 
   document.addEventListener('click', (e) => {
+    const pwToggle = e.target.closest('.pw-toggle');
+    if (pwToggle) {
+      const inp = pwToggle.previousElementSibling;
+      if (inp) {
+        const isPw = inp.type === 'password';
+        inp.type = isPw ? 'text' : 'password';
+        pwToggle.textContent = isPw ? 'Hide' : 'Show';
+      }
+      return;
+    }
     const toggle = e.target.closest('#adminMenu');
     if (toggle) {
       const nav = document.getElementById('adminNav');

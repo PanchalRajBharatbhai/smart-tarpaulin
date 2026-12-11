@@ -8,65 +8,67 @@ if (current_admin()) {
 $d = data();
 $needsSetup = empty($d['admins']);
 $error = '';
+$notice = isset($_GET['reset']) ? 'Your password has been reset successfully. Please sign in with your new credentials.' : '';
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     check_csrf();
-    rate('login', 2);
 
-    $lockUntil = (int)($_SESSION['login_lock_until'] ?? 0);
-    if ($lockUntil > time()) {
-        $wait = $lockUntil - time();
-        $error = "Too many failed attempts. Please wait {$wait} seconds and try again.";
+    $email = safe_email((string)($_POST['email'] ?? ''), 160);
+    $password = mb_substr((string)($_POST['password'] ?? ''), 0, 128, 'UTF-8');
+
+    if ($needsSetup) {
+        rate('admin_setup', 2, 10, 15);
+        if ($email === '') {
+            $error = 'Please enter a valid email address.';
+        } elseif (strlen($password) < 12 || strlen($password) > 128) {
+            $error = 'Password must be between 12 and 128 characters.';
+        } else {
+            $newId = uid();
+            store(function (&$state) use ($newId, $email, $password) {
+                if (!empty($state['admins'])) {
+                    throw new RuntimeException('Admin already exists.');
+                }
+                $state['admins'][] = [
+                    'id' => $newId,
+                    'email' => $email,
+                    'password' => password_hash($password, PASSWORD_DEFAULT),
+                ];
+            }, true);
+            session_regenerate_id(true);
+            $_SESSION['admin'] = $newId;
+            $_SESSION['csrf'] = bin2hex(random_bytes(32));
+            $_SESSION['flash'] = 'Admin account created. Welcome to SMART Admin.';
+            redirect('index.php');
+        }
     } else {
-        $email = val('email', 160);
-        $password = (string)($_POST['password'] ?? '');
-
-        if ($needsSetup) {
-            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                $error = 'Please enter a valid email address.';
-            } elseif (strlen($password) < 12) {
-                $error = 'Password must be at least 12 characters.';
-            } else {
-                $newId = uid();
-                store(function (&$state) use ($newId, $email, $password) {
-                    if (!empty($state['admins'])) {
-                        throw new RuntimeException('Admin already exists.');
-                    }
-                    $state['admins'][] = [
-                        'id' => $newId,
-                        'email' => $email,
-                        'password' => password_hash($password, PASSWORD_DEFAULT),
-                    ];
-                }, true);
-                session_regenerate_id(true);
-                $_SESSION['admin'] = $newId;
-                $_SESSION['csrf'] = bin2hex(random_bytes(32));
-                $_SESSION['flash'] = 'Admin account created. Welcome to SMART Admin.';
-                redirect('index.php');
-            }
+        $rl = rate_limit_check('admin_login', 5, 15, $email !== '' ? $email : 'anon', 1, false);
+        if (!$rl['allowed']) {
+            $error = $rl['message'];
+        } elseif ($email === '' || $password === '') {
+            $error = 'Please enter your email address and password.';
         } else {
             $matched = null;
             foreach ($d['admins'] as $a) {
-                if (strtolower($a['email']) === strtolower($email) && password_verify(substr($password, 0, 500), $a['password'])) {
+                if (strtolower((string)$a['email']) === strtolower($email) && password_verify(substr($password, 0, 128), (string)$a['password'])) {
                     $matched = $a;
                     break;
                 }
             }
             if ($matched) {
-                unset($_SESSION['login_attempts'], $_SESSION['login_lock_until']);
+                rate_limit_reset('admin_login', $email);
                 session_regenerate_id(true);
                 $_SESSION['admin'] = $matched['id'];
                 $_SESSION['csrf'] = bin2hex(random_bytes(32));
                 redirect('index.php');
             }
-            $attempts = (int)($_SESSION['login_attempts'] ?? 0) + 1;
-            $_SESSION['login_attempts'] = $attempts;
-            if ($attempts >= 5) {
-                $_SESSION['login_lock_until'] = time() + 60;
-                $_SESSION['login_attempts'] = 0;
-                $error = 'Too many failed attempts. Login locked for 60 seconds.';
+            $failCheck = rate_limit_check('admin_login', 5, 15, $email, 1, true);
+            if (!$failCheck['allowed']) {
+                $error = $failCheck['message'];
             } else {
-                $error = 'Invalid email or password.';
+                $left = (int)$failCheck['remaining'];
+                $error = $left > 0
+                    ? "Invalid email or password. {$left} attempt(s) remaining before a 15-minute lockout."
+                    : 'Too many failed attempts. Please wait 15 minute(s) before trying again.';
             }
         }
     }
@@ -89,13 +91,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         <?php if ($needsSetup): ?>
             <small>FIRST-TIME SETUP</small>
             <h1 style="font-size:28px;margin:6px 0 8px">Create Admin Account</h1>
-            <p style="color:var(--muted);font-size:14px;margin-bottom:18px">No admin account is configured yet. Create your initial administrator login (minimum 12-character password).</p>
+            <p style="color:var(--muted);font-size:14px;margin-bottom:18px">No admin account is configured yet. Create your initial administrator login (12–128 character password).</p>
         <?php else: ?>
             <small>WELCOME BACK</small>
             <h1 style="font-size:28px;margin:6px 0 8px">Sign in to Admin</h1>
-            <p style="color:var(--muted);font-size:14px;margin-bottom:18px">Manage products, gallery applications, customer enquiries and settings.</p>
+            <p style="color:var(--muted);font-size:14px;margin-bottom:18px">Manage products, gallery applications, customer enquiries and Brevo email settings.</p>
         <?php endif; ?>
 
+        <?php if ($notice): ?>
+            <div class="admin-alert"><?= e($notice) ?></div>
+        <?php endif; ?>
         <?php if ($error): ?>
             <div class="admin-alert err"><?= e($error) ?></div>
         <?php endif; ?>
@@ -103,12 +108,20 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         <form method="post">
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
             <label style="font-size:13px;font-weight:600">Email Address
-                <input type="email" name="email" required placeholder="admin@mamtatarpaulin.com" value="<?= e($_POST['email'] ?? '') ?>">
+                <input type="email" name="email" required maxlength="160" autocomplete="email" inputmode="email" placeholder="admin@mamtatarpaulin.com" value="<?= e($_POST['email'] ?? '') ?>">
             </label>
             <label style="font-size:13px;font-weight:600">Password
-                <input type="password" name="password" required minlength="<?= $needsSetup ? '12' : '1' ?>" placeholder="<?= $needsSetup ? 'At least 12 characters' : 'Enter your password' ?>">
+                <div class="pw-field">
+                    <input type="password" name="password" required minlength="<?= $needsSetup ? '12' : '1' ?>" maxlength="128" autocomplete="<?= $needsSetup ? 'new-password' : 'current-password' ?>" placeholder="<?= $needsSetup ? 'At least 12 characters' : 'Enter your password' ?>">
+                    <button type="button" class="pw-toggle" aria-label="Show password">Show</button>
+                </div>
             </label>
-            <button class="btn" style="width:100%;margin-top:12px"><?= $needsSetup ? 'Create Account & Enter Dashboard →' : 'Sign In →' ?></button>
+            <?php if (!$needsSetup): ?>
+                <div style="display:flex;justify-content:flex-end;margin:4px 0 6px">
+                    <a href="forgot.php" style="font-size:13px;font-weight:600">Forgot password?</a>
+                </div>
+            <?php endif; ?>
+            <button class="btn" style="width:100%;margin-top:10px"><?= $needsSetup ? 'Create Account &amp; Enter Dashboard →' : 'Sign In →' ?></button>
         </form>
 
         <p style="margin:20px 0 0;text-align:center;font-size:14px">
@@ -116,5 +129,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         </p>
     </div>
 </div>
+<script>
+document.querySelectorAll('.pw-toggle').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const inp = btn.previousElementSibling;
+    if (!inp) return;
+    const isPw = inp.type === 'password';
+    inp.type = isPw ? 'text' : 'password';
+    btn.textContent = isPw ? 'Hide' : 'Show';
+  });
+});
+</script>
 </body>
 </html>
