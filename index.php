@@ -105,11 +105,13 @@ function gallery_cards(array $items): void
 
 function product_thumbs(array $item): array
 {
+    $primary = (string)($item['image'] ?? 'waterproof.webp');
     if (!empty($item['images']) && is_array($item['images'])) {
-        $unique = array_values(array_unique($item['images']));
+        $merged = array_merge([$primary], $item['images']);
+        $unique = array_values(array_unique(array_filter($merged, fn($x) => is_string($x) && trim($x) !== '')));
     } else {
         $pool = [
-            $item['image'],
+            $primary,
             'detail.webp',
             'rolls.webp',
             'showcase.webp',

@@ -46,32 +46,56 @@ $error = '';
 $flash = $_SESSION['flash'] ?? '';
 unset($_SESSION['flash']);
 
-$availableImages = array_map('basename', glob(ROOT . '/assets/images/*.webp') ?: []);
-sort($availableImages);
+$availableImages = [];
+foreach (['webp', 'jpg', 'jpeg', 'png'] as $extPat) {
+    foreach (glob(ROOT . '/assets/images/*.' . $extPat) ?: [] as $fp) {
+        $availableImages[] = basename($fp);
+    }
+}
+$availableImages = array_values(array_unique($availableImages));
+natcasesort($availableImages);
+$availableImages = array_values($availableImages);
 
-function handle_upload(string $fieldName): ?string
+function is_valid_media_ref(string $path): bool
 {
-    if (empty($_FILES[$fieldName]['tmp_name'])) {
-        return null;
+    $p = trim(str_replace('\\', '/', $path));
+    if ($p === '' || str_contains($p, '..') || str_contains($p, "\0")) {
+        return false;
     }
-    $f = $_FILES[$fieldName];
-    if (($f['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK) {
-        throw new RuntimeException('File upload error.');
+    if (str_starts_with($p, 'uploads/')) {
+        $base = basename($p);
+        return $p === 'uploads/' . $base
+            && preg_match('/^[a-zA-Z0-9_-]+\.(webp|jpg|jpeg|png)$/i', $base) === 1
+            && is_file(ROOT . '/' . $p);
     }
-    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($f['tmp_name']);
+    $base = basename($p);
+    return $p === $base
+        && preg_match('/^[^\/\\\\]+\.(webp|jpg|jpeg|png)$/i', $base) === 1
+        && is_file(ROOT . '/assets/images/' . $base);
+}
+
+function store_uploaded_image(string $tmpName, int $errorCode, int $size): string
+{
+    if ($errorCode !== UPLOAD_ERR_OK || $tmpName === '' || !is_uploaded_file($tmpName)) {
+        throw new RuntimeException('File upload failed (error code ' . $errorCode . ').');
+    }
+    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($tmpName);
     $ext = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'][$mime] ?? null;
-    $info = @getimagesize($f['tmp_name']);
-    if (!$ext || $f['size'] > 5000000 || !$info || $info[0] < 10 || $info[1] < 10) {
-        throw new RuntimeException('Invalid image (JPG, PNG or WebP up to 5 MB).');
+    $info = @getimagesize($tmpName);
+    if (!$ext || $size <= 0 || $size > 5242880 || !$info || $info[0] < 10 || $info[1] < 10) {
+        throw new RuntimeException('Invalid image (only JPG, PNG, or WebP up to 5 MB allowed).');
     }
     if (!is_dir(ROOT . '/uploads')) {
         mkdir(ROOT . '/uploads', 0755, true);
     }
-    // Re-encode through GD into WebP to strip EXIF/metadata and shrink payload
+    $rel = null;
     if (function_exists('imagewebp')) {
-        $raw = @file_get_contents($f['tmp_name']);
+        $raw = @file_get_contents($tmpName);
         $im = $raw ? @imagecreatefromstring($raw) : false;
         if ($im) {
+            if (function_exists('imagepalettetotruecolor') && !imageistruecolor($im)) {
+                @imagepalettetotruecolor($im);
+            }
             $w = imagesx($im);
             $h = imagesy($im);
             if ($w > 1600) {
@@ -83,26 +107,98 @@ function handle_upload(string $fieldName): ?string
                 imagecopyresampled($scaled, $im, 0, 0, 0, 0, $nw, $nh, $w, $h);
                 $im = $scaled;
             }
-            $rel = 'uploads/' . uid() . '.webp';
-            if (@imagewebp($im, ROOT . '/' . $rel, 84)) {
-                return $rel;
+            $candidate = 'uploads/' . uid() . '.webp';
+            if (@imagewebp($im, ROOT . '/' . $candidate, 84)) {
+                $rel = $candidate;
             }
         }
     }
-    $rel = 'uploads/' . uid() . '.' . $ext;
-    if (!move_uploaded_file($f['tmp_name'], ROOT . '/' . $rel)) {
-        throw new RuntimeException('Unable to save uploaded image.');
+    if ($rel === null) {
+        $candidate = 'uploads/' . uid() . '.' . $ext;
+        if (!move_uploaded_file($tmpName, ROOT . '/' . $candidate)) {
+            throw new RuntimeException('Unable to save uploaded image.');
+        }
+        $rel = $candidate;
     }
+    // Pre-generate card & thumb WebP variants so public & admin pages render immediately
+    img_opt($rel, 'card');
+    img_opt($rel, 'thumb');
     return $rel;
 }
 
+function handle_upload(string $fieldName): ?string
+{
+    if (empty($_FILES[$fieldName]['tmp_name'])) {
+        if (!empty($_FILES[$fieldName]['error']) && (int)$_FILES[$fieldName]['error'] !== UPLOAD_ERR_NO_FILE) {
+            throw new RuntimeException('Image upload exceeds server limit or failed.');
+        }
+        return null;
+    }
+    $f = $_FILES[$fieldName];
+    return store_uploaded_image((string)$f['tmp_name'], (int)($f['error'] ?? UPLOAD_ERR_OK), (int)($f['size'] ?? 0));
+}
+
+function handle_multi_upload(string $fieldName, int $maxFiles = 12): array
+{
+    if (empty($_FILES[$fieldName]['name']) || !is_array($_FILES[$fieldName]['name'])) {
+        return [];
+    }
+    $files = $_FILES[$fieldName];
+    $count = count($files['name']);
+    if ($count > $maxFiles) {
+        throw new RuntimeException("You can upload up to {$maxFiles} images at once.");
+    }
+    $saved = [];
+    for ($i = 0; $i < $count; $i++) {
+        $err = (int)($files['error'][$i] ?? UPLOAD_ERR_NO_FILE);
+        $tmp = (string)($files['tmp_name'][$i] ?? '');
+        if ($err === UPLOAD_ERR_NO_FILE || $tmp === '') {
+            continue;
+        }
+        $saved[] = store_uploaded_image($tmp, $err, (int)($files['size'][$i] ?? 0));
+    }
+    return $saved;
+}
+
+function cleanup_unused_uploads(array $removedPaths, array $d): void
+{
+    if (!$removedPaths) {
+        return;
+    }
+    $inUse = [];
+    foreach ($d['products'] as $p) {
+        if (!empty($p['image'])) $inUse[(string)$p['image']] = true;
+        foreach ((array)($p['images'] ?? []) as $im) {
+            $inUse[(string)$im] = true;
+        }
+    }
+    foreach ($d['gallery'] as $g) {
+        if (!empty($g['image'])) $inUse[(string)$g['image']] = true;
+    }
+    foreach ($removedPaths as $rel) {
+        if (!str_starts_with($rel, 'uploads/') || isset($inUse[$rel])) {
+            continue;
+        }
+        $abs = ROOT . '/' . $rel;
+        if (is_file($abs)) @unlink($abs);
+        $stem = pathinfo(basename($rel), PATHINFO_FILENAME);
+        foreach (['card', 'thumb', 'split'] as $v) {
+            $opt = ROOT . '/uploads/opt/' . $v . '-' . $stem . '.webp';
+            if (is_file($opt)) @unlink($opt);
+        }
+    }
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+    if (empty($_POST) && empty($_FILES) && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+        $error = 'Uploaded payload exceeds the server post_max_size limit. Try uploading fewer or smaller images.';
+    } else {
     check_csrf();
     $action = val('action');
     $id = val('id');
 
     if ($action === 'logout') {
-        unset($_SESSION['admin']);
+        unset($_SESSION['admin'], $_SESSION['admin_last_active']);
         session_regenerate_id(true);
         redirect('login.php');
     }
@@ -113,13 +209,43 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             if (!$name) {
                 throw new RuntimeException('Product name is required.');
             }
-            $image = val('image', 180);
-            if (!preg_match('~^(?:uploads/)?[a-zA-Z0-9_-]+\.(webp|jpg|jpeg|png)$~', $image)) {
-                $image = 'waterproof.webp';
+
+            $kept = [];
+            foreach ((array)($_POST['existing_images'] ?? []) as $exImg) {
+                $exImg = trim((string)$exImg);
+                if (is_valid_media_ref($exImg)) {
+                    $kept[] = $exImg;
+                }
             }
-            if ($uploaded = handle_upload('photo')) {
-                $image = $uploaded;
+            $uploadedList = handle_multi_upload('photos', 12);
+            if ($legacySingle = handle_upload('photo')) {
+                $uploadedList[] = $legacySingle;
             }
+
+            $allImages = array_values(array_unique(array_merge($kept, $uploadedList)));
+
+            // Apply primary banner selection (either a newly uploaded image index or an existing primary path)
+            $newPrimaryIdx = isset($_POST['new_primary_index']) ? (int)$_POST['new_primary_index'] : -1;
+            $primaryPick = '';
+            if ($newPrimaryIdx >= 0 && isset($uploadedList[$newPrimaryIdx])) {
+                $primaryPick = $uploadedList[$newPrimaryIdx];
+            } else {
+                $postedPrimary = trim((string)($_POST['primary_image'] ?? ''));
+                if ($postedPrimary !== '' && in_array($postedPrimary, $allImages, true)) {
+                    $primaryPick = $postedPrimary;
+                }
+            }
+
+            if ($primaryPick !== '') {
+                $allImages = array_values(array_unique(array_merge([$primaryPick], $allImages)));
+            }
+
+            if (!$allImages) {
+                $fallbackImg = trim((string)($_POST['image'] ?? 'waterproof.webp'));
+                $allImages = [is_valid_media_ref($fallbackImg) ? $fallbackImg : 'waterproof.webp'];
+            }
+            $image = $allImages[0];
+
             $presetColors = array_map('trim', (array)($_POST['preset_colors'] ?? []));
             $customColors = val('custom_colors', 400);
             $mergedColorStr = implode(', ', array_filter(array_merge($presetColors, [$customColors])));
@@ -144,25 +270,32 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 'brand' => val('brand', 80),
                 'availability' => val('availability', 120) ?: 'Confirm',
                 'image' => $image,
+                'images' => $allImages,
                 'published' => isset($_POST['published']),
             ];
-            store(function (&$d) use ($row) {
+
+            $removedUploads = [];
+            $latestData = store(function (&$d) use ($row, &$removedUploads) {
                 foreach ($d['products'] as &$p) {
                     if ($p['id'] === $row['id']) {
+                        $prevImgs = array_unique(array_merge([(string)($p['image'] ?? '')], (array)($p['images'] ?? [])));
+                        $removedUploads = array_diff($prevImgs, $row['images']);
                         $p = array_merge($p, $row);
-                        return;
+                        return $d;
                     }
                 }
                 $d['products'][] = $row;
+                return $d;
             }, true);
-            $_SESSION['flash'] = 'Product saved successfully.';
+            cleanup_unused_uploads($removedUploads, $latestData);
+            $_SESSION['flash'] = 'Product saved with ' . count($allImages) . ' image(s).';
         } elseif ($action === 'save_gallery') {
             $name = val('name', 120);
             if (!$name) {
                 throw new RuntimeException('Application title is required.');
             }
-            $image = val('image', 180);
-            if (!preg_match('~^(?:uploads/)?[a-zA-Z0-9_-]+\.(webp|jpg|jpeg|png)$~', $image)) {
+            $image = trim((string)($_POST['image'] ?? 'truck.webp'));
+            if (!is_valid_media_ref($image)) {
                 $image = 'truck.webp';
             }
             if ($uploaded = handle_upload('photo')) {
@@ -174,15 +307,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 'description' => val('description', 400),
                 'image' => $image,
             ];
-            store(function (&$d) use ($row) {
+            $removedUploads = [];
+            $latestData = store(function (&$d) use ($row, &$removedUploads) {
                 foreach ($d['gallery'] as &$g) {
                     if ($g['id'] === $row['id']) {
+                        if (!empty($g['image']) && $g['image'] !== $row['image']) {
+                            $removedUploads[] = (string)$g['image'];
+                        }
                         $g = array_merge($g, $row);
-                        return;
+                        return $d;
                     }
                 }
                 $d['gallery'][] = $row;
+                return $d;
             }, true);
+            cleanup_unused_uploads($removedUploads, $latestData);
             $_SESSION['flash'] = 'Gallery item saved.';
         } elseif ($action === 'save_brevo') {
             $newKey = trim(val('brevo_api_key', 220));
@@ -345,11 +484,22 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             );
             $_SESSION['flash'] = 'Admin password updated successfully.';
         } elseif (in_array($action, ['delete_product', 'delete_gallery', 'delete_review', 'approve_review', 'status', 'delete_enquiry', 'settings'], true)) {
-            store(function (&$d) use ($action, $id) {
+            $removedUploads = [];
+            $latestData = store(function (&$d) use ($action, $id, &$removedUploads) {
                 if ($action === 'delete_product') {
+                    foreach ($d['products'] as $p) {
+                        if ($p['id'] === $id) {
+                            $removedUploads = array_unique(array_merge([(string)($p['image'] ?? '')], (array)($p['images'] ?? [])));
+                        }
+                    }
                     $d['products'] = array_values(array_filter($d['products'], fn($p) => $p['id'] !== $id));
                 }
                 if ($action === 'delete_gallery') {
+                    foreach ($d['gallery'] as $g) {
+                        if ($g['id'] === $id && !empty($g['image'])) {
+                            $removedUploads[] = (string)$g['image'];
+                        }
+                    }
                     $d['gallery'] = array_values(array_filter($d['gallery'], fn($g) => $g['id'] !== $id));
                 }
                 if ($action === 'delete_review') {
@@ -386,7 +536,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     $d['settings']['hours'] = val('hours', 160);
                     $d['settings']['address'] = val('address', 300);
                 }
+                return $d;
             }, true);
+            cleanup_unused_uploads($removedUploads, $latestData);
             $_SESSION['flash'] = 'Changes saved.';
         }
         $redir = 'index.php?tab=' . urlencode($tab);
@@ -396,6 +548,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         redirect($redir);
     } catch (Throwable $ex) {
         $error = $ex->getMessage();
+    }
     }
 }
 
@@ -527,6 +680,15 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                 }
             }
             $currentImg = $edit['image'] ?? 'waterproof.webp';
+            $editImages = [];
+            if ($edit) {
+                $editImages = array_values(array_unique(array_filter(array_merge(
+                    [$currentImg],
+                    is_array($edit['images'] ?? null) ? $edit['images'] : []
+                ), fn($x) => is_string($x) && trim($x) !== '')));
+            } else {
+                $editImages = [$currentImg];
+            }
             $palette = color_palette();
             $editColors = parse_product_colors($edit['colors'] ?? '', $edit['category'] ?? '');
             $editColorNames = array_map(fn($c) => strtolower($c['name']), $editColors);
@@ -538,15 +700,24 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
             }
             $editGsmOpts = $edit['gsm_options'] ?? implode(', ', parse_gsm_options('', (string)($edit['gsm'] ?? ''), (string)($edit['category'] ?? '')));
             ?>
-            <div class="admin-panel">
-                <h2 style="font-size:22px;margin-top:0"><?= $edit ? 'Edit Product' : 'Add New Product' ?></h2>
-                <form method="post" enctype="multipart/form-data" class="admin-form-grid">
+            <div class="admin-panel" id="productFormCard">
+                <div class="admin-panel-head">
+                    <div>
+                        <small><?= $edit ? 'EDITING PRODUCT' : 'CATALOGUE MANAGEMENT' ?></small>
+                        <h2 style="font-size:22px;margin:2px 0 0"><?= $edit ? 'Edit: ' . e($edit['name']) : 'Add New Product' ?></h2>
+                    </div>
+                    <?php if ($edit): ?>
+                        <a class="btn outline admin-ajax-nav" href="?tab=products">+ Add New Instead</a>
+                    <?php endif; ?>
+                </div>
+                <form method="post" enctype="multipart/form-data" class="admin-form-grid" id="productForm">
                     <?php token(); ?>
                     <input type="hidden" name="action" value="save_product">
                     <input type="hidden" name="id" value="<?= e($edit['id'] ?? '') ?>">
+                    <input type="hidden" name="new_primary_index" id="prodNewPrimaryIdx" value="-1">
 
                     <label>Product Name *
-                        <input name="name" required maxlength="140" value="<?= e($edit['name'] ?? '') ?>" placeholder="e.g. HDPE Tarpaulin">
+                        <input name="name" required minlength="2" maxlength="140" value="<?= e($edit['name'] ?? '') ?>" placeholder="e.g. HDPE Tarpaulin">
                     </label>
                     <label>Category
                         <input name="category" maxlength="60" value="<?= e($edit['category'] ?? '') ?>" placeholder="e.g. Waterproof, HDPE, Rainwear">
@@ -557,7 +728,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                     <label>GSM Range Label
                         <input name="gsm" maxlength="60" value="<?= e($edit['gsm'] ?? '') ?>" placeholder="e.g. 70–450 or Lightweight">
                     </label>
-                    <label class="full">Selectable GSM / Pack Options (comma-separated, shown as pills on product page)
+                    <label class="full">Selectable GSM / Pack Options (comma-separated, max 400 chars)
                         <input name="gsm_options" maxlength="400" value="<?= e($editGsmOpts) ?>" placeholder="e.g. 90 GSM, 120 GSM, 200 GSM, 300 GSM, 450 GSM">
                     </label>
                     <div class="full">
@@ -573,7 +744,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                                 </label>
                             <?php endforeach; ?>
                         </div>
-                        <label style="font-size:13px">Extra Custom Colors (optional, comma-separated e.g. <code>Olive:#556b2f, Maroon:#800000</code>)
+                        <label style="font-size:13px">Extra Custom Colors (optional, comma-separated, max 400 chars)
                             <input name="custom_colors" maxlength="400" value="<?= e(implode(', ', $customColorList)) ?>" placeholder="Olive:#556b2f, Maroon:#800000">
                         </label>
                     </div>
@@ -583,24 +754,63 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                     <label>Availability
                         <input name="availability" maxlength="120" value="<?= e($edit['availability'] ?? '') ?>" placeholder="e.g. In stock; confirm">
                     </label>
-                    <label>Brand
+                    <label class="full">Brand
                         <input name="brand" maxlength="80" value="<?= e($edit['brand'] ?? '') ?>" placeholder="SMART">
                     </label>
-                    <label>Select Existing Image
-                        <select name="image">
-                            <?php if (str_starts_with($currentImg, 'uploads/')): ?>
-                                <option value="<?= e($currentImg) ?>" selected><?= e($currentImg) ?> (Uploaded)</option>
-                            <?php endif; ?>
-                            <?php foreach ($availableImages as $imgFile): ?>
-                                <option value="<?= e($imgFile) ?>" <?= $currentImg === $imgFile ? 'selected' : '' ?>><?= e($imgFile) ?></option>
+
+                    <div class="full media-manager-box">
+                        <div class="admin-panel-head" style="margin-bottom:10px">
+                            <div>
+                                <small>PRODUCT IMAGES &amp; PRIMARY BANNER</small>
+                                <h3 style="margin:2px 0 0;font-size:16px">Manage Gallery &amp; Switch Primary Image</h3>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                                <span id="prodNewBadge" class="badge quoted" style="display:none">0 New Selected</span>
+                                <button type="button" id="prodClearNewBtn" class="btn-sm danger" style="display:none">Clear New</button>
+                            </div>
+                        </div>
+
+                        <div id="prodExistingGrid" class="media-grid">
+                            <?php foreach ($editImages as $idx => $imgPath): ?>
+                                <div class="media-card <?= $idx === 0 ? 'is-primary' : '' ?>" data-path="<?= e($imgPath) ?>">
+                                    <input type="hidden" name="existing_images[]" value="<?= e($imgPath) ?>">
+                                    <img src="<?= e(img_opt($imgPath, 'thumb', '../')) ?>" alt="Product image <?= $idx + 1 ?>">
+                                    <span class="media-primary-badge">Primary Banner</span>
+                                    <div class="media-card-actions">
+                                        <button type="button" class="mc-btn mc-primary" title="Set as Primary Banner">★ Primary</button>
+                                        <button type="button" class="mc-btn mc-left" title="Move Left">‹</button>
+                                        <button type="button" class="mc-btn mc-right" title="Move Right">›</button>
+                                        <button type="button" class="mc-btn mc-del" title="Remove Image">×</button>
+                                    </div>
+                                </div>
                             <?php endforeach; ?>
-                        </select>
-                    </label>
-                    <label class="full">Or Upload New Photo (JPG/PNG/WebP, max 5 MB)
-                        <input type="file" name="photo" accept="image/jpeg,image/png,image/webp">
-                    </label>
-                    <label class="full">Description
-                        <textarea name="description" maxlength="2500" placeholder="Product overview and intended applications"><?= e($edit['description'] ?? '') ?></textarea>
+                        </div>
+
+                        <div class="media-asset-add">
+                            <select id="prodAssetSelect" aria-label="Add image from asset library">
+                                <?php foreach ($availableImages as $imgFile): ?>
+                                    <option value="<?= e($imgFile) ?>" data-thumb="<?= e(img_opt($imgFile, 'thumb', '../')) ?>" <?= $currentImg === $imgFile ? 'selected' : '' ?>><?= e($imgFile) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <button type="button" id="btnAddExistingImg" class="btn-sm">+ Add from Library</button>
+                        </div>
+
+                        <div class="upload-dropzone" id="prodDropzone" tabindex="0" role="button" aria-label="Upload multiple product images">
+                            <div class="dz-icon">☁</div>
+                            <strong>Drag &amp; drop multiple product images here, or click to browse</strong>
+                            <span>Supports JPG, PNG, WebP · up to 5 MB each · up to 12 images · converted to WebP automatically</span>
+                        </div>
+                        <input type="file" name="photos[]" id="prodPhotosInput" multiple accept="image/jpeg,image/png,image/webp" hidden>
+
+                        <div id="prodNewPreviews" class="media-grid media-new-grid"></div>
+                    </div>
+
+                    <label class="full">
+                        <span class="field-head-row">
+                            <span>Description (max 2500 chars)</span>
+                            <span class="char-count" data-for="pDesc"><?= mb_strlen((string)($edit['description'] ?? ''), 'UTF-8') ?> / 2500</span>
+                        </span>
+                        <textarea id="pDesc" name="description" maxlength="2500" placeholder="Product overview and intended applications"><?= e($edit['description'] ?? '') ?></textarea>
                     </label>
                     <div class="full" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
                         <label style="display:inline-flex;align-items:center;gap:8px;font-weight:600">
@@ -609,9 +819,9 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                         </label>
                         <div style="display:flex;gap:10px">
                             <?php if ($edit): ?>
-                                <a class="btn outline" href="?tab=products">Cancel</a>
+                                <a class="btn outline admin-ajax-nav" href="?tab=products">Cancel</a>
                             <?php endif; ?>
-                            <button class="btn">Save Product</button>
+                            <button class="btn"><?= $edit ? 'Update Product' : 'Save Product' ?></button>
                         </div>
                     </div>
                 </form>
@@ -641,12 +851,13 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                     <tbody>
                     <?php foreach ($d['products'] as $p):
                         $pColors = parse_product_colors($p['colors'] ?? '', $p['category'] ?? '');
+                        $pImgCount = count(array_unique(array_filter(array_merge([$p['image'] ?? ''], (array)($p['images'] ?? [])))));
                         ?>
                         <tr>
                             <td data-label="Image"><img class="admin-thumb" loading="lazy" decoding="async" width="68" height="48" src="<?= e(img_opt($p['image'], 'thumb', '../')) ?>" alt="<?= e($p['name']) ?>"></td>
                             <td data-label="Product">
                                 <strong><?= e($p['name']) ?></strong><br>
-                                <small style="color:var(--muted);text-transform:none;letter-spacing:0"><?= e($p['material'] ?: 'Standard') ?></small>
+                                <small style="color:var(--muted);text-transform:none;letter-spacing:0"><?= e($p['material'] ?: 'Standard') ?><?= $pImgCount > 1 ? ' · ' . $pImgCount . ' photos' : '' ?></small>
                                 <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">
                                     <?php foreach ($pColors as $pc): ?>
                                         <span title="<?= e($pc['name']) ?>" style="width:12px;height:12px;border-radius:50%;background:<?= e($pc['hex']) ?>;border:1px solid rgba(0,0,0,0.2);display:inline-block"></span>
@@ -658,7 +869,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                             <td data-label="Status"><span class="badge <?= !empty($p['published']) ? 'pub' : 'draft' ?>"><?= !empty($p['published']) ? 'Published' : 'Draft' ?></span></td>
                             <td data-label="Actions" class="td-actions">
                                 <div class="td-actions-wrap">
-                                    <a class="btn-sm" href="?tab=products&edit=<?= e($p['id']) ?>">Edit</a>
+                                    <a class="btn-sm admin-ajax-nav" href="?tab=products&edit=<?= e($p['id']) ?>">Edit</a>
                                     <?php action_btn('delete_product', $p['id'], 'Delete', 'btn-sm danger'); ?>
                                 </div>
                             </td>
@@ -678,34 +889,63 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
             }
             $currGImg = $editG['image'] ?? 'truck.webp';
             ?>
-            <div class="admin-panel">
-                <h2 style="font-size:22px;margin-top:0"><?= $editG ? 'Edit Application' : 'Add Gallery Application' ?></h2>
-                <form method="post" enctype="multipart/form-data" class="admin-form-grid">
+            <div class="admin-panel" id="galleryFormCard">
+                <div class="admin-panel-head">
+                    <div>
+                        <small><?= $editG ? 'EDITING APPLICATION' : 'APPLICATIONS GALLERY' ?></small>
+                        <h2 style="font-size:22px;margin:2px 0 0"><?= $editG ? 'Edit: ' . e($editG['name']) : 'Add Gallery Application' ?></h2>
+                    </div>
+                    <?php if ($editG): ?>
+                        <a class="btn outline admin-ajax-nav" href="?tab=gallery">+ Add New Instead</a>
+                    <?php endif; ?>
+                </div>
+                <form method="post" enctype="multipart/form-data" class="admin-form-grid" id="galleryForm">
                     <?php token(); ?>
                     <input type="hidden" name="action" value="save_gallery">
                     <input type="hidden" name="id" value="<?= e($editG['id'] ?? '') ?>">
                     <label>Application Title *
-                        <input name="name" required maxlength="120" value="<?= e($editG['name'] ?? '') ?>" placeholder="e.g. Farm pond lining">
+                        <input name="name" required minlength="2" maxlength="120" value="<?= e($editG['name'] ?? '') ?>" placeholder="e.g. Farm pond lining">
                     </label>
-                    <label>Select Image
-                        <select name="image">
+                    <label>Select Existing Image
+                        <select name="image" id="galImageSelect">
                             <?php if (str_starts_with($currGImg, 'uploads/')): ?>
-                                <option value="<?= e($currGImg) ?>" selected><?= e($currGImg) ?> (Uploaded)</option>
+                                <option value="<?= e($currGImg) ?>" data-preview="<?= e(img_opt($currGImg, 'card', '../')) ?>" selected><?= e($currGImg) ?> (Uploaded)</option>
                             <?php endif; ?>
                             <?php foreach ($availableImages as $imgFile): ?>
-                                <option value="<?= e($imgFile) ?>" <?= $currGImg === $imgFile ? 'selected' : '' ?>><?= e($imgFile) ?></option>
+                                <option value="<?= e($imgFile) ?>" data-preview="<?= e(img_opt($imgFile, 'card', '../')) ?>" <?= $currGImg === $imgFile ? 'selected' : '' ?>><?= e($imgFile) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </label>
-                    <label class="full">Or Upload Photo
-                        <input type="file" name="photo" accept="image/jpeg,image/png,image/webp">
-                    </label>
-                    <label class="full">Description
-                        <textarea name="description" maxlength="400" placeholder="Short caption describing application"><?= e($editG['description'] ?? '') ?></textarea>
+                    <div class="full media-manager-box">
+                        <div class="gal-upload-split">
+                            <div class="gal-preview-box">
+                                <small>Current / Selected Preview</small>
+                                <img id="galPreviewImg" src="<?= e(img_opt($currGImg, 'card', '../')) ?>" alt="Gallery preview">
+                            </div>
+                            <div class="gal-dz-col">
+                                <div class="upload-dropzone" id="galDropzone" tabindex="0" role="button" aria-label="Upload gallery application image">
+                                    <div class="dz-icon">☁</div>
+                                    <strong>Drag &amp; drop a new image, or click to upload</strong>
+                                    <span>JPG, PNG, WebP · up to 5 MB · replaces current selection</span>
+                                </div>
+                                <input type="file" name="photo" id="galPhotoInput" accept="image/jpeg,image/png,image/webp" hidden>
+                                <div id="galNewStatus" class="gal-new-status" style="display:none">
+                                    <span id="galNewName"></span>
+                                    <button type="button" id="galClearBtn" class="btn-sm danger">Remove</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <label class="full">
+                        <span class="field-head-row">
+                            <span>Description (max 400 chars)</span>
+                            <span class="char-count" data-for="gDesc"><?= mb_strlen((string)($editG['description'] ?? ''), 'UTF-8') ?> / 400</span>
+                        </span>
+                        <textarea id="gDesc" name="description" maxlength="400" placeholder="Short caption describing application"><?= e($editG['description'] ?? '') ?></textarea>
                     </label>
                     <div class="full" style="display:flex;gap:10px;justify-content:flex-end">
-                        <?php if ($editG): ?><a class="btn outline" href="?tab=gallery">Cancel</a><?php endif; ?>
-                        <button class="btn">Save Gallery Item</button>
+                        <?php if ($editG): ?><a class="btn outline admin-ajax-nav" href="?tab=gallery">Cancel</a><?php endif; ?>
+                        <button class="btn"><?= $editG ? 'Update Gallery Item' : 'Save Gallery Item' ?></button>
                     </div>
                 </form>
             </div>
@@ -730,7 +970,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                             <td data-label="Description"><?= e($g['description']) ?></td>
                             <td data-label="Actions" class="td-actions">
                                 <div class="td-actions-wrap">
-                                    <a class="btn-sm" href="?tab=gallery&edit=<?= e($g['id']) ?>">Edit</a>
+                                    <a class="btn-sm admin-ajax-nav" href="?tab=gallery&edit=<?= e($g['id']) ?>">Edit</a>
                                     <?php action_btn('delete_gallery', $g['id'], 'Delete', 'btn-sm danger'); ?>
                                 </div>
                             </td>
@@ -1118,7 +1358,236 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
   const sideEl = document.getElementById('adminSide');
   if (!mainEl || !sideEl) return;
 
+  let queuedProdFiles = [];
+  let newPrimaryIdx = -1;
+
+  const formatBytes = (b) => {
+    if (!b) return '0 B';
+    const k = 1024;
+    const s = ['B', 'KB', 'MB'];
+    const i = Math.floor(Math.log(b) / Math.log(k));
+    return (b / Math.pow(k, i)).toFixed(1) + ' ' + s[i];
+  };
+
+  const syncCharCount = (el) => {
+    if (!el?.id) return;
+    const counter = document.querySelector(`.char-count[data-for="${el.id}"]`);
+    if (!counter) return;
+    const max = el.getAttribute('maxlength') || '';
+    counter.textContent = max ? `${el.value.length} / ${max}` : `${el.value.length}`;
+    counter.classList.toggle('near-limit', max && el.value.length >= (+max * 0.9));
+  };
+
+  const syncPrimaryHighlights = () => {
+    const existingGrid = document.getElementById('prodExistingGrid');
+    const newPrimaryInput = document.getElementById('prodNewPrimaryIdx');
+    if (newPrimaryInput) newPrimaryInput.value = String(newPrimaryIdx);
+    if (!existingGrid) return;
+    const cards = Array.from(existingGrid.querySelectorAll('.media-card'));
+    cards.forEach((c, idx) => {
+      c.classList.toggle('is-primary', newPrimaryIdx < 0 && idx === 0);
+    });
+  };
+
+  const renderProdNewPreviews = () => {
+    const previews = document.getElementById('prodNewPreviews');
+    const badge = document.getElementById('prodNewBadge');
+    const clearBtn = document.getElementById('prodClearNewBtn');
+    const input = document.getElementById('prodPhotosInput');
+
+    if (input) {
+      try {
+        const dt = new DataTransfer();
+        queuedProdFiles.forEach((f) => dt.items.add(f));
+        input.files = dt.files;
+      } catch {}
+    }
+
+    if (badge) {
+      if (queuedProdFiles.length) {
+        const total = queuedProdFiles.reduce((a, f) => a + f.size, 0);
+        badge.textContent = `${queuedProdFiles.length} New (${formatBytes(total)})`;
+        badge.style.display = 'inline-flex';
+        if (clearBtn) clearBtn.style.display = 'inline-flex';
+      } else {
+        badge.style.display = 'none';
+        if (clearBtn) clearBtn.style.display = 'none';
+        newPrimaryIdx = -1;
+      }
+    }
+
+    if (!previews) return;
+    previews.innerHTML = '';
+    queuedProdFiles.forEach((file, idx) => {
+      const card = document.createElement('div');
+      card.className = 'media-card media-card-new' + (newPrimaryIdx === idx ? ' is-primary' : '');
+      const img = document.createElement('img');
+      img.alt = file.name;
+      const badgeEl = document.createElement('span');
+      badgeEl.className = 'media-primary-badge';
+      badgeEl.textContent = newPrimaryIdx === idx ? 'New Primary' : `New · ${formatBytes(file.size)}`;
+      badgeEl.style.display = 'inline-block';
+      if (newPrimaryIdx !== idx) badgeEl.style.background = '#075985';
+
+      const actions = document.createElement('div');
+      actions.className = 'media-card-actions';
+
+      const pBtn = document.createElement('button');
+      pBtn.type = 'button';
+      pBtn.className = 'mc-btn';
+      pBtn.textContent = '★ Primary';
+      pBtn.title = 'Use this new image as Primary Banner';
+      pBtn.onclick = () => {
+        newPrimaryIdx = (newPrimaryIdx === idx) ? -1 : idx;
+        renderProdNewPreviews();
+        syncPrimaryHighlights();
+      };
+
+      const dBtn = document.createElement('button');
+      dBtn.type = 'button';
+      dBtn.className = 'mc-btn mc-del';
+      dBtn.textContent = '×';
+      dBtn.title = 'Remove';
+      dBtn.onclick = () => {
+        queuedProdFiles.splice(idx, 1);
+        if (newPrimaryIdx === idx) newPrimaryIdx = -1;
+        else if (newPrimaryIdx > idx) newPrimaryIdx--;
+        renderProdNewPreviews();
+        syncPrimaryHighlights();
+      };
+
+      actions.appendChild(pBtn);
+      actions.appendChild(dBtn);
+      card.appendChild(img);
+      card.appendChild(badgeEl);
+      card.appendChild(actions);
+      previews.appendChild(card);
+
+      const reader = new FileReader();
+      reader.onload = (ev) => { img.src = ev.target.result; };
+      reader.readAsDataURL(file);
+    });
+    syncPrimaryHighlights();
+  };
+
+  const addProdFiles = (fileList) => {
+    const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+    Array.from(fileList || []).forEach((f) => {
+      if (!allowed.includes(f.type) && !/\.(jpe?g|png|webp)$/i.test(f.name)) {
+        alert(`"${f.name}" is not a supported image (JPG, PNG, WebP only).`);
+        return;
+      }
+      if (f.size > 5242880) {
+        alert(`"${f.name}" exceeds the 5 MB per-image limit.`);
+        return;
+      }
+      if (queuedProdFiles.length >= 12) {
+        alert('Maximum 12 new images can be uploaded at once.');
+        return;
+      }
+      if (!queuedProdFiles.some((cur) => cur.name === f.name && cur.size === f.size)) {
+        queuedProdFiles.push(f);
+      }
+    });
+    renderProdNewPreviews();
+  };
+
+  const initAdminMedia = (resetQueue = true) => {
+    if (resetQueue) {
+      queuedProdFiles = [];
+      newPrimaryIdx = -1;
+    }
+    document.querySelectorAll('textarea[maxlength]').forEach(syncCharCount);
+    syncPrimaryHighlights();
+
+    const prodDz = document.getElementById('prodDropzone');
+    const prodInput = document.getElementById('prodPhotosInput');
+    if (prodDz && prodInput && !prodDz.dataset.bound) {
+      prodDz.dataset.bound = '1';
+      prodDz.addEventListener('click', () => {
+        prodInput.value = '';
+        prodInput.click();
+      });
+      prodDz.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          prodInput.value = '';
+          prodInput.click();
+        }
+      });
+      ['dragenter', 'dragover', 'dragleave', 'drop'].forEach((ev) => {
+        prodDz.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); });
+      });
+      ['dragenter', 'dragover'].forEach((ev) => {
+        prodDz.addEventListener(ev, () => prodDz.classList.add('is-dragover'));
+      });
+      ['dragleave', 'drop'].forEach((ev) => {
+        prodDz.addEventListener(ev, () => prodDz.classList.remove('is-dragover'));
+      });
+      prodDz.addEventListener('drop', (e) => addProdFiles(e.dataTransfer?.files));
+      prodInput.addEventListener('change', () => addProdFiles(prodInput.files));
+    }
+
+    const galDz = document.getElementById('galDropzone');
+    const galInput = document.getElementById('galPhotoInput');
+    const galImg = document.getElementById('galPreviewImg');
+    const galSel = document.getElementById('galImageSelect');
+    const galStatus = document.getElementById('galNewStatus');
+    const galName = document.getElementById('galNewName');
+    const galClear = document.getElementById('galClearBtn');
+
+    const previewGalFile = (file) => {
+      if (!file) return;
+      if (file.size > 5242880) {
+        alert(`"${file.name}" exceeds the 5 MB size limit.`);
+        return;
+      }
+      try {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        if (galInput) galInput.files = dt.files;
+      } catch {}
+      if (galName) galName.textContent = `${file.name} (${formatBytes(file.size)})`;
+      if (galStatus) galStatus.style.display = 'flex';
+      const reader = new FileReader();
+      reader.onload = (ev) => { if (galImg) galImg.src = ev.target.result; };
+      reader.readAsDataURL(file);
+    };
+
+    if (galDz && galInput && !galDz.dataset.bound) {
+      galDz.dataset.bound = '1';
+      galDz.addEventListener('click', () => { galInput.value = ''; galInput.click(); });
+      galDz.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); galInput.value = ''; galInput.click(); }
+      });
+      ['dragenter', 'dragover', 'dragleave', 'drop'].forEach((ev) => {
+        galDz.addEventListener(ev, (e) => { e.preventDefault(); e.stopPropagation(); });
+      });
+      ['dragenter', 'dragover'].forEach((ev) => galDz.addEventListener(ev, () => galDz.classList.add('is-dragover')));
+      ['dragleave', 'drop'].forEach((ev) => galDz.addEventListener(ev, () => galDz.classList.remove('is-dragover')));
+      galDz.addEventListener('drop', (e) => {
+        if (e.dataTransfer?.files?.[0]) previewGalFile(e.dataTransfer.files[0]);
+      });
+      galInput.addEventListener('change', () => {
+        if (galInput.files?.[0]) previewGalFile(galInput.files[0]);
+      });
+      galSel?.addEventListener('change', () => {
+        const opt = galSel.selectedOptions[0];
+        if (opt?.dataset.preview && galImg && (!galInput.files || !galInput.files.length)) {
+          galImg.src = opt.dataset.preview;
+        }
+      });
+      galClear?.addEventListener('click', () => {
+        galInput.value = '';
+        if (galStatus) galStatus.style.display = 'none';
+        const opt = galSel?.selectedOptions[0];
+        if (opt?.dataset.preview && galImg) galImg.src = opt.dataset.preview;
+      });
+    }
+  };
+
   document.addEventListener('input', (e) => {
+    if (e.target?.matches?.('textarea[maxlength]')) syncCharCount(e.target);
     const inp = e.target.closest('.admin-table-filter');
     if (!inp) return;
     const q = inp.value.trim().toLowerCase();
@@ -1130,7 +1599,82 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
     });
   });
 
-  document.addEventListener('click', (e) => {
+  document.addEventListener('click', async (e) => {
+    const clearNew = e.target.closest('#prodClearNewBtn');
+    if (clearNew) {
+      queuedProdFiles = [];
+      newPrimaryIdx = -1;
+      renderProdNewPreviews();
+      return;
+    }
+
+    const addLib = e.target.closest('#btnAddExistingImg');
+    if (addLib) {
+      const sel = document.getElementById('prodAssetSelect');
+      const grid = document.getElementById('prodExistingGrid');
+      const opt = sel?.selectedOptions?.[0];
+      if (!sel || !grid || !opt) return;
+      const val = opt.value;
+      const thumb = opt.dataset.thumb || ('../assets/images/' + val);
+      if (grid.querySelector(`.media-card[data-path="${CSS.escape(val)}"]`)) {
+        return;
+      }
+      const card = document.createElement('div');
+      card.className = 'media-card';
+      card.dataset.path = val;
+      card.innerHTML = `<input type="hidden" name="existing_images[]" value=""><img alt=""><span class="media-primary-badge">Primary Banner</span><div class="media-card-actions"><button type="button" class="mc-btn mc-primary" title="Set as Primary Banner">★ Primary</button><button type="button" class="mc-btn mc-left" title="Move Left">‹</button><button type="button" class="mc-btn mc-right" title="Move Right">›</button><button type="button" class="mc-btn mc-del" title="Remove Image">×</button></div>`;
+      card.querySelector('input').value = val;
+      card.querySelector('img').src = thumb;
+      card.querySelector('img').alt = val;
+      grid.appendChild(card);
+      syncPrimaryHighlights();
+      return;
+    }
+
+    const mediaBtn = e.target.closest('#prodExistingGrid .mc-btn');
+    if (mediaBtn) {
+      const card = mediaBtn.closest('.media-card');
+      const grid = document.getElementById('prodExistingGrid');
+      if (!card || !grid) return;
+      if (mediaBtn.classList.contains('mc-primary')) {
+        newPrimaryIdx = -1;
+        grid.insertBefore(card, grid.firstElementChild);
+        renderProdNewPreviews();
+      } else if (mediaBtn.classList.contains('mc-left') && card.previousElementSibling) {
+        grid.insertBefore(card, card.previousElementSibling);
+      } else if (mediaBtn.classList.contains('mc-right') && card.nextElementSibling) {
+        grid.insertBefore(card.nextElementSibling, card);
+      } else if (mediaBtn.classList.contains('mc-del')) {
+        if (grid.children.length <= 1 && queuedProdFiles.length === 0) {
+          alert('Keep at least one product image or upload a replacement first.');
+          return;
+        }
+        card.remove();
+      }
+      syncPrimaryHighlights();
+      return;
+    }
+
+    const ajaxNav = e.target.closest('a.admin-ajax-nav');
+    if (ajaxNav && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      e.preventDefault();
+      try {
+        const res = await fetch(ajaxNav.href, { headers: { 'X-Requested-With': 'fetch' } });
+        if (!res.ok) { window.location.href = ajaxNav.href; return; }
+        const html = await res.text();
+        if (res.redirected && res.url.includes('login.php')) {
+          window.location.href = res.url;
+          return;
+        }
+        swapFromHtml(html, ajaxNav.href);
+        const targetCard = document.getElementById('productFormCard') || document.getElementById('galleryFormCard') || mainEl;
+        targetCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch {
+        window.location.href = ajaxNav.href;
+      }
+      return;
+    }
+
     const pwToggle = e.target.closest('.pw-toggle');
     if (pwToggle) {
       const inp = pwToggle.previousElementSibling;
@@ -1165,7 +1709,10 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
     if (nextUrl && nextUrl !== window.location.href) {
       history.replaceState(null, '', nextUrl);
     }
+    initAdminMedia(true);
   };
+
+  initAdminMedia(true);
 
   document.addEventListener('submit', async (e) => {
     const form = e.target;
@@ -1177,10 +1724,15 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
     e.preventDefault();
     const btn = form.querySelector('button[type="submit"], button:not([type])');
     if (btn) btn.disabled = true;
+    const fd = new FormData(form);
+    if (form.id === 'productForm' && queuedProdFiles.length > 0) {
+      fd.delete('photos[]');
+      queuedProdFiles.forEach((f) => fd.append('photos[]', f));
+    }
     try {
       const res = await fetch(window.location.href, {
         method: 'POST',
-        body: new FormData(form),
+        body: fd,
         headers: { 'X-Requested-With': 'fetch' }
       });
       const html = await res.text();

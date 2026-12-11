@@ -160,6 +160,9 @@ function img_opt($name, string $variant = 'card', string $prefix = ''): string
             $raw = @file_get_contents($src);
             $im = $raw ? @imagecreatefromstring($raw) : false;
             if ($im) {
+                if (function_exists('imagepalettetotruecolor') && !imageistruecolor($im)) {
+                    @imagepalettetotruecolor($im);
+                }
                 $w = imagesx($im);
                 $h = imagesy($im);
                 if (!is_dir(ROOT . '/uploads/opt')) {
