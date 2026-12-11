@@ -311,6 +311,32 @@ function product($id, $d)
     return null;
 }
 
+function product_gallery_list(array $item): array
+{
+    $primary = trim((string)($item['image'] ?? ''));
+    if ($primary === '') {
+        $primary = 'waterproof.webp';
+    }
+    if (!empty($item['images']) && is_array($item['images'])) {
+        $merged = array_merge([$primary], $item['images']);
+        return array_values(array_unique(array_filter($merged, fn($x) => is_string($x) && trim($x) !== '')));
+    }
+    $pool = [
+        $primary,
+        'detail.webp',
+        'rolls.webp',
+        'showcase.webp',
+        'waterproof.webp',
+    ];
+    $cat = (string)($item['category'] ?? '');
+    if ($cat === 'Transport') {
+        $pool[3] = 'truck.webp';
+    } elseif ($cat === 'HDPE' || $cat === 'Plastic') {
+        $pool[3] = 'hay-cover.webp';
+    }
+    return array_values(array_unique($pool));
+}
+
 function current_admin(): ?array
 {
     $id = $_SESSION['admin'] ?? '';

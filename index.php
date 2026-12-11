@@ -105,25 +105,7 @@ function gallery_cards(array $items): void
 
 function product_thumbs(array $item): array
 {
-    $primary = (string)($item['image'] ?? 'waterproof.webp');
-    if (!empty($item['images']) && is_array($item['images'])) {
-        $merged = array_merge([$primary], $item['images']);
-        $unique = array_values(array_unique(array_filter($merged, fn($x) => is_string($x) && trim($x) !== '')));
-    } else {
-        $pool = [
-            $primary,
-            'detail.webp',
-            'rolls.webp',
-            'showcase.webp',
-            'waterproof.webp',
-        ];
-        if ($item['category'] === 'Transport') {
-            $pool[3] = 'truck.webp';
-        } elseif ($item['category'] === 'HDPE' || $item['category'] === 'Plastic') {
-            $pool[3] = 'hay-cover.webp';
-        }
-        $unique = array_values(array_unique($pool));
-    }
+    $unique = product_gallery_list($item);
     return array_map(fn($name) => [
         'stage' => img($name),
         'thumb' => img_opt($name, 'thumb'),

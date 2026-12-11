@@ -1,5 +1,5 @@
 <?php
-require '../config/bootstrap.php';
+require_once '../config/bootstrap.php';
 require_once ROOT . '/config/mailer.php';
 admin_only();
 $adminUser = current_admin();
@@ -56,6 +56,7 @@ $availableImages = array_values(array_unique($availableImages));
 natcasesort($availableImages);
 $availableImages = array_values($availableImages);
 
+if (!function_exists('is_valid_media_ref')) {
 function is_valid_media_ref(string $path): bool
 {
     $p = trim(str_replace('\\', '/', $path));
@@ -73,7 +74,9 @@ function is_valid_media_ref(string $path): bool
         && preg_match('/^[^\/\\\\]+\.(webp|jpg|jpeg|png)$/i', $base) === 1
         && is_file(ROOT . '/assets/images/' . $base);
 }
+}
 
+if (!function_exists('store_uploaded_image')) {
 function store_uploaded_image(string $tmpName, int $errorCode, int $size): string
 {
     if ($errorCode !== UPLOAD_ERR_OK || $tmpName === '' || !is_uploaded_file($tmpName)) {
@@ -125,7 +128,9 @@ function store_uploaded_image(string $tmpName, int $errorCode, int $size): strin
     img_opt($rel, 'thumb');
     return $rel;
 }
+}
 
+if (!function_exists('handle_upload')) {
 function handle_upload(string $fieldName): ?string
 {
     if (empty($_FILES[$fieldName]['tmp_name'])) {
@@ -137,7 +142,9 @@ function handle_upload(string $fieldName): ?string
     $f = $_FILES[$fieldName];
     return store_uploaded_image((string)$f['tmp_name'], (int)($f['error'] ?? UPLOAD_ERR_OK), (int)($f['size'] ?? 0));
 }
+}
 
+if (!function_exists('handle_multi_upload')) {
 function handle_multi_upload(string $fieldName, int $maxFiles = 12): array
 {
     if (empty($_FILES[$fieldName]['name']) || !is_array($_FILES[$fieldName]['name'])) {
@@ -159,7 +166,9 @@ function handle_multi_upload(string $fieldName, int $maxFiles = 12): array
     }
     return $saved;
 }
+}
 
+if (!function_exists('cleanup_unused_uploads')) {
 function cleanup_unused_uploads(array $removedPaths, array $d): void
 {
     if (!$removedPaths) {
@@ -187,6 +196,7 @@ function cleanup_unused_uploads(array $removedPaths, array $d): void
             if (is_file($opt)) @unlink($opt);
         }
     }
+}
 }
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
@@ -224,11 +234,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
             $allImages = array_values(array_unique(array_merge($kept, $uploadedList)));
 
-            // Apply primary banner selection (either a newly uploaded image index or an existing primary path)
+            // Apply primary banner selection (newly uploaded primary index, set_new_primary checkbox, or existing order)
             $newPrimaryIdx = isset($_POST['new_primary_index']) ? (int)$_POST['new_primary_index'] : -1;
             $primaryPick = '';
             if ($newPrimaryIdx >= 0 && isset($uploadedList[$newPrimaryIdx])) {
                 $primaryPick = $uploadedList[$newPrimaryIdx];
+            } elseif (!empty($_POST['set_new_primary']) && !empty($uploadedList[0])) {
+                $primaryPick = $uploadedList[0];
             } else {
                 $postedPrimary = trim((string)($_POST['primary_image'] ?? ''));
                 if ($postedPrimary !== '' && in_array($postedPrimary, $allImages, true)) {
@@ -246,9 +258,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             }
             $image = $allImages[0];
 
+            $gsmArr = array_values(array_unique(array_filter(array_map(
+                fn($g) => mb_substr(trim(preg_replace('/[\x00-\x1F\x7F]/u', '', (string)$g)), 0, 60, 'UTF-8'),
+                (array)($_POST['gsm_options_arr'] ?? [])
+            ), fn($g) => $g !== '')));
+            $gsmOptionsStr = $gsmArr ? mb_substr(implode(', ', $gsmArr), 0, 400, 'UTF-8') : val('gsm_options', 400);
+
             $presetColors = array_map('trim', (array)($_POST['preset_colors'] ?? []));
+            $customColorItems = array_map('trim', (array)($_POST['custom_color_items'] ?? []));
             $customColors = val('custom_colors', 400);
-            $mergedColorStr = implode(', ', array_filter(array_merge($presetColors, [$customColors])));
+            $mergedColorStr = implode(', ', array_filter(array_merge($presetColors, $customColorItems, [$customColors])));
             $parsedColors = $mergedColorStr !== '' ? parse_product_colors($mergedColorStr, val('category', 60) ?: 'General') : [];
             $savedColors = implode(', ', array_map(function ($c) {
                 $palette = color_palette();
@@ -264,7 +283,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 'category' => val('category', 60) ?: 'General',
                 'material' => val('material', 80),
                 'gsm' => val('gsm', 60),
-                'gsm_options' => val('gsm_options', 400),
+                'gsm_options' => $gsmOptionsStr,
                 'colors' => $savedColors,
                 'listed_price' => val('listed_price', 80) ?: 'Quote',
                 'brand' => val('brand', 80),
@@ -555,11 +574,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 $d = data();
 $adminUser = current_admin() ?? $adminUser;
 
+if (!function_exists('is_product_enquiry')) {
 function is_product_enquiry(array $r): bool
 {
     return ($r['inquiry_type'] ?? '') === 'product' || trim((string)($r['product'] ?? '')) !== '';
 }
+}
 
+if (!function_exists('enquiry_product_image')) {
 function enquiry_product_image(array $r, array $d): string
 {
     if (!empty($r['product_image'])) {
@@ -579,12 +601,16 @@ function enquiry_product_image(array $r, array $d): string
     }
     return 'waterproof.webp';
 }
+}
 
+if (!function_exists('token')) {
 function token(): void
 {
     echo '<input type="hidden" name="csrf" value="' . e(csrf()) . '">';
 }
+}
 
+if (!function_exists('action_btn')) {
 function action_btn(string $action, string $id, string $label, string $cls = 'btn-sm', bool $confirm = true, string $extraClass = ''): void
 {
     $confirmAttr = $confirm ? ' data-confirm="Confirm this action?"' : '';
@@ -594,6 +620,7 @@ function action_btn(string $action, string $id, string $label, string $cls = 'bt
     echo '<input type="hidden" name="id" value="' . e($id) . '">';
     echo '<button class="' . e($cls) . '">' . e($label) . '</button>';
     echo '</form>';
+}
 }
 
 $counts = [
@@ -679,206 +706,291 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                     $edit = $p;
                 }
             }
-            $currentImg = $edit['image'] ?? 'waterproof.webp';
-            $editImages = [];
-            if ($edit) {
-                $editImages = array_values(array_unique(array_filter(array_merge(
-                    [$currentImg],
-                    is_array($edit['images'] ?? null) ? $edit['images'] : []
-                ), fn($x) => is_string($x) && trim($x) !== '')));
-            } else {
-                $editImages = [$currentImg];
-            }
-            $palette = color_palette();
-            $editColors = parse_product_colors($edit['colors'] ?? '', $edit['category'] ?? '');
-            $editColorNames = array_map(fn($c) => strtolower($c['name']), $editColors);
-            $customColorList = [];
-            foreach ($editColors as $ec) {
-                if (!isset($palette[$ec['name']])) {
-                    $customColorList[] = $ec['name'] . ':' . $ec['hex'];
+            $showProdForm = !empty($edit) || isset($_GET['new']) || (($_POST['action'] ?? '') === 'save_product' && $error !== '');
+            if ($showProdForm):
+                $currentImg = $edit['image'] ?? '';
+                $editImages = $edit ? product_gallery_list($edit) : [];
+                $palette = color_palette();
+                $editColors = $edit ? parse_product_colors($edit['colors'] ?? '', $edit['category'] ?? '') : parse_product_colors('', 'General');
+                $editColorNames = array_map(fn($c) => strtolower($c['name']), $editColors);
+                $customColorsArr = [];
+                foreach ($editColors as $ec) {
+                    if (!isset($palette[$ec['name']])) {
+                        $customColorsArr[] = $ec;
+                    }
                 }
-            }
-            $editGsmOpts = $edit['gsm_options'] ?? implode(', ', parse_gsm_options('', (string)($edit['gsm'] ?? ''), (string)($edit['category'] ?? '')));
-            ?>
-            <div class="admin-panel" id="productFormCard">
-                <div class="admin-panel-head">
-                    <div>
-                        <small><?= $edit ? 'EDITING PRODUCT' : 'CATALOGUE MANAGEMENT' ?></small>
-                        <h2 style="font-size:22px;margin:2px 0 0"><?= $edit ? 'Edit: ' . e($edit['name']) : 'Add New Product' ?></h2>
-                    </div>
-                    <?php if ($edit): ?>
-                        <a class="btn outline admin-ajax-nav" href="?tab=products">+ Add New Instead</a>
-                    <?php endif; ?>
-                </div>
-                <form method="post" enctype="multipart/form-data" class="admin-form-grid" id="productForm">
-                    <?php token(); ?>
-                    <input type="hidden" name="action" value="save_product">
-                    <input type="hidden" name="id" value="<?= e($edit['id'] ?? '') ?>">
-                    <input type="hidden" name="new_primary_index" id="prodNewPrimaryIdx" value="-1">
-
-                    <label>Product Name *
-                        <input name="name" required minlength="2" maxlength="140" value="<?= e($edit['name'] ?? '') ?>" placeholder="e.g. HDPE Tarpaulin">
-                    </label>
-                    <label>Category
-                        <input name="category" maxlength="60" value="<?= e($edit['category'] ?? '') ?>" placeholder="e.g. Waterproof, HDPE, Rainwear">
-                    </label>
-                    <label>Material
-                        <input name="material" maxlength="80" value="<?= e($edit['material'] ?? '') ?>" placeholder="e.g. PP, HDPE, LDPE">
-                    </label>
-                    <label>GSM Range Label
-                        <input name="gsm" maxlength="60" value="<?= e($edit['gsm'] ?? '') ?>" placeholder="e.g. 70–450 or Lightweight">
-                    </label>
-                    <label class="full">Selectable GSM / Pack Options (comma-separated, max 400 chars)
-                        <input name="gsm_options" maxlength="400" value="<?= e($editGsmOpts) ?>" placeholder="e.g. 90 GSM, 120 GSM, 200 GSM, 300 GSM, 450 GSM">
-                    </label>
-                    <div class="full">
-                        <span style="display:block;font-size:14px;font-weight:600;margin-bottom:8px">Available Colors (check colors for this product)</span>
-                        <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px">
-                            <?php foreach ($palette as $cname => $chex):
-                                $checked = in_array(strtolower($cname), $editColorNames, true);
-                                ?>
-                                <label style="display:inline-flex;align-items:center;gap:7px;padding:7px 12px;border:1px solid var(--border);border-radius:999px;background:var(--surface);font-size:13px;font-weight:500;cursor:pointer">
-                                    <input style="width:auto;margin:0" type="checkbox" name="preset_colors[]" value="<?= e($cname) ?>" <?= $checked ? 'checked' : '' ?>>
-                                    <span style="width:14px;height:14px;border-radius:50%;background:<?= e($chex) ?>;border:1px solid rgba(0,0,0,0.2);display:inline-block"></span>
-                                    <?= e($cname) ?>
-                                </label>
-                            <?php endforeach; ?>
-                        </div>
-                        <label style="font-size:13px">Extra Custom Colors (optional, comma-separated, max 400 chars)
-                            <input name="custom_colors" maxlength="400" value="<?= e(implode(', ', $customColorList)) ?>" placeholder="Olive:#556b2f, Maroon:#800000">
-                        </label>
-                    </div>
-                    <label>Listed Price
-                        <input name="listed_price" maxlength="80" value="<?= e($edit['listed_price'] ?? '') ?>" placeholder="e.g. 90 INR/kg or Request Quote">
-                    </label>
-                    <label>Availability
-                        <input name="availability" maxlength="120" value="<?= e($edit['availability'] ?? '') ?>" placeholder="e.g. In stock; confirm">
-                    </label>
-                    <label class="full">Brand
-                        <input name="brand" maxlength="80" value="<?= e($edit['brand'] ?? '') ?>" placeholder="SMART">
-                    </label>
-
-                    <div class="full media-manager-box">
-                        <div class="admin-panel-head" style="margin-bottom:10px">
-                            <div>
-                                <small>PRODUCT IMAGES &amp; PRIMARY BANNER</small>
-                                <h3 style="margin:2px 0 0;font-size:16px">Manage Gallery &amp; Switch Primary Image</h3>
-                            </div>
-                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                                <span id="prodNewBadge" class="badge quoted" style="display:none">0 New Selected</span>
-                                <button type="button" id="prodClearNewBtn" class="btn-sm danger" style="display:none">Clear New</button>
-                            </div>
-                        </div>
-
-                        <div id="prodExistingGrid" class="media-grid">
-                            <?php foreach ($editImages as $idx => $imgPath): ?>
-                                <div class="media-card <?= $idx === 0 ? 'is-primary' : '' ?>" data-path="<?= e($imgPath) ?>">
-                                    <input type="hidden" name="existing_images[]" value="<?= e($imgPath) ?>">
-                                    <img src="<?= e(img_opt($imgPath, 'thumb', '../')) ?>" alt="Product image <?= $idx + 1 ?>">
-                                    <span class="media-primary-badge">Primary Banner</span>
-                                    <div class="media-card-actions">
-                                        <button type="button" class="mc-btn mc-primary" title="Set as Primary Banner">★ Primary</button>
-                                        <button type="button" class="mc-btn mc-left" title="Move Left">‹</button>
-                                        <button type="button" class="mc-btn mc-right" title="Move Right">›</button>
-                                        <button type="button" class="mc-btn mc-del" title="Remove Image">×</button>
-                                    </div>
-                                </div>
-                            <?php endforeach; ?>
-                        </div>
-
-                        <div class="media-asset-add">
-                            <select id="prodAssetSelect" aria-label="Add image from asset library">
-                                <?php foreach ($availableImages as $imgFile): ?>
-                                    <option value="<?= e($imgFile) ?>" data-thumb="<?= e(img_opt($imgFile, 'thumb', '../')) ?>" <?= $currentImg === $imgFile ? 'selected' : '' ?>><?= e($imgFile) ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                            <button type="button" id="btnAddExistingImg" class="btn-sm">+ Add from Library</button>
-                        </div>
-
-                        <div class="upload-dropzone" id="prodDropzone" tabindex="0" role="button" aria-label="Upload multiple product images">
-                            <div class="dz-icon">☁</div>
-                            <strong>Drag &amp; drop multiple product images here, or click to browse</strong>
-                            <span>Supports JPG, PNG, WebP · up to 5 MB each · up to 12 images · converted to WebP automatically</span>
-                        </div>
-                        <input type="file" name="photos[]" id="prodPhotosInput" multiple accept="image/jpeg,image/png,image/webp" hidden>
-
-                        <div id="prodNewPreviews" class="media-grid media-new-grid"></div>
-                    </div>
-
-                    <label class="full">
-                        <span class="field-head-row">
-                            <span>Description (max 2500 chars)</span>
-                            <span class="char-count" data-for="pDesc"><?= mb_strlen((string)($edit['description'] ?? ''), 'UTF-8') ?> / 2500</span>
-                        </span>
-                        <textarea id="pDesc" name="description" maxlength="2500" placeholder="Product overview and intended applications"><?= e($edit['description'] ?? '') ?></textarea>
-                    </label>
-                    <div class="full" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
-                        <label style="display:inline-flex;align-items:center;gap:8px;font-weight:600">
-                            <input style="width:auto;margin:0" type="checkbox" name="published" <?= !isset($edit['id']) || !empty($edit['published']) ? 'checked' : '' ?>>
-                            Published on website
-                        </label>
-                        <div style="display:flex;gap:10px">
-                            <?php if ($edit): ?>
-                                <a class="btn outline admin-ajax-nav" href="?tab=products">Cancel</a>
-                            <?php endif; ?>
-                            <button class="btn"><?= $edit ? 'Update Product' : 'Save Product' ?></button>
-                        </div>
-                    </div>
-                </form>
-            </div>
-
-            <div class="admin-panel table-panel">
-                <div class="admin-table-bar">
-                    <div class="admin-panel-head" style="margin-bottom:0">
+                $presetGsmChoices = [
+                    '70 GSM', '90 GSM', '120 GSM', '150 GSM', '200 GSM', '250 GSM', '300 GSM', '450 GSM',
+                    'Single Retail Pouch', 'Bulk Pack (25 pcs)', 'Wholesale (100+ pcs)', 'Custom Branding', 'Custom GSM',
+                ];
+                $selectedGsmList = $edit
+                    ? parse_gsm_options($edit['gsm_options'] ?? '', (string)($edit['gsm'] ?? ''), (string)($edit['category'] ?? ''))
+                    : ['90 GSM', '120 GSM', '200 GSM', '300 GSM'];
+                $selectedGsmLower = array_map('strtolower', $selectedGsmList);
+                $customGsmList = array_values(array_filter($selectedGsmList, fn($g) => !in_array(strtolower($g), array_map('strtolower', $presetGsmChoices), true)));
+                $prodCats = array_values(array_unique(array_filter(array_merge(
+                    ['Waterproof', 'Plastic', 'Fabric', 'HDPE', 'Transport', 'Rainwear', 'Agriculture', 'Industrial'],
+                    array_column($d['products'], 'category')
+                ))));
+                ?>
+                <div class="admin-panel" id="productFormCard">
+                    <div class="admin-panel-head">
                         <div>
-                            <h2 style="font-size:18px;margin:0">Catalogue Products (<?= count($d['products']) ?>)</h2>
+                            <small><?= $edit ? 'EDITING PRODUCT' : 'NEW PRODUCT' ?></small>
+                            <h2 style="font-size:22px;margin:2px 0 0"><?= $edit ? 'Edit: ' . e($edit['name']) : 'Add New Product' ?></h2>
                         </div>
-                        <input type="search" class="admin-table-filter" data-target="#productsTable tbody tr" maxlength="80" placeholder="Search product, category, GSM...">
+                        <a class="btn outline admin-ajax-nav" href="?tab=products">← Back to Products</a>
                     </div>
-                </div>
-                <div class="table-scroll">
-                <table class="admin-table responsive-table" id="productsTable">
-                    <thead>
-                    <tr>
-                        <th>Image</th>
-                        <th>Product</th>
-                        <th>Category</th>
-                        <th>GSM / Price</th>
-                        <th>Status</th>
-                        <th>Actions</th>
-                    </tr>
-                    </thead>
-                    <tbody>
-                    <?php foreach ($d['products'] as $p):
-                        $pColors = parse_product_colors($p['colors'] ?? '', $p['category'] ?? '');
-                        $pImgCount = count(array_unique(array_filter(array_merge([$p['image'] ?? ''], (array)($p['images'] ?? [])))));
-                        ?>
-                        <tr>
-                            <td data-label="Image"><img class="admin-thumb" loading="lazy" decoding="async" width="68" height="48" src="<?= e(img_opt($p['image'], 'thumb', '../')) ?>" alt="<?= e($p['name']) ?>"></td>
-                            <td data-label="Product">
-                                <strong><?= e($p['name']) ?></strong><br>
-                                <small style="color:var(--muted);text-transform:none;letter-spacing:0"><?= e($p['material'] ?: 'Standard') ?><?= $pImgCount > 1 ? ' · ' . $pImgCount . ' photos' : '' ?></small>
-                                <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">
-                                    <?php foreach ($pColors as $pc): ?>
-                                        <span title="<?= e($pc['name']) ?>" style="width:12px;height:12px;border-radius:50%;background:<?= e($pc['hex']) ?>;border:1px solid rgba(0,0,0,0.2);display:inline-block"></span>
+                    <form method="post" enctype="multipart/form-data" class="admin-form-grid" id="productForm">
+                        <?php token(); ?>
+                        <input type="hidden" name="action" value="save_product">
+                        <input type="hidden" name="id" value="<?= e($edit['id'] ?? '') ?>">
+                        <input type="hidden" name="new_primary_index" id="prodNewPrimaryIdx" value="-1">
+
+                        <label>Product Name *
+                            <input name="name" required minlength="2" maxlength="140" value="<?= e($edit['name'] ?? '') ?>" placeholder="e.g. HDPE Tarpaulin">
+                        </label>
+                        <label>Category
+                            <input name="category" list="adminCatList" maxlength="60" value="<?= e($edit['category'] ?? '') ?>" placeholder="Select or type category">
+                            <datalist id="adminCatList">
+                                <?php foreach ($prodCats as $pc): ?>
+                                    <option value="<?= e($pc) ?>"></option>
+                                <?php endforeach; ?>
+                            </datalist>
+                        </label>
+                        <label>Material
+                            <input name="material" list="adminMatList" maxlength="80" value="<?= e($edit['material'] ?? '') ?>" placeholder="Select or type material (PP, HDPE, LDPE)">
+                            <datalist id="adminMatList">
+                                <option value="PP"></option>
+                                <option value="HDPE"></option>
+                                <option value="100% Waterproof LDPE"></option>
+                                <option value="PVC Coated"></option>
+                            </datalist>
+                        </label>
+                        <label>GSM Range Label
+                            <input name="gsm" maxlength="60" value="<?= e($edit['gsm'] ?? '') ?>" placeholder="e.g. 70–450 or Lightweight">
+                        </label>
+
+                        <div class="full builder-box">
+                            <div class="admin-panel-head" style="margin-bottom:8px">
+                                <div>
+                                    <small>SELECTABLE OPTIONS (PILLS ON PRODUCT PAGE)</small>
+                                    <h3 style="margin:2px 0 0;font-size:15px">GSM Grades &amp; Pack Options</h3>
+                                </div>
+                                <span class="badge pub" id="gsmSelectedCount"><?= count($selectedGsmList) ?> selected</span>
+                            </div>
+                            <div class="chip-grid" id="gsmPresetGrid">
+                                <?php foreach ($presetGsmChoices as $opt):
+                                    $isSel = in_array(strtolower($opt), $selectedGsmLower, true);
+                                    ?>
+                                    <label class="sel-chip <?= $isSel ? 'is-active' : '' ?>">
+                                        <input type="checkbox" name="gsm_options_arr[]" value="<?= e($opt) ?>" <?= $isSel ? 'checked' : '' ?>>
+                                        <span><?= e($opt) ?></span>
+                                    </label>
+                                <?php endforeach; ?>
+                                <?php foreach ($customGsmList as $cOpt): ?>
+                                    <label class="sel-chip is-active is-custom">
+                                        <input type="checkbox" name="gsm_options_arr[]" value="<?= e($cOpt) ?>" checked>
+                                        <span><?= e($cOpt) ?></span>
+                                        <button type="button" class="chip-rm" title="Remove">×</button>
+                                    </label>
+                                <?php endforeach; ?>
+                            </div>
+                            <div class="chip-adder">
+                                <input type="text" id="customGsmInput" maxlength="50" placeholder="Add custom option (e.g. 500 GSM or 50 pcs Box)">
+                                <button type="button" id="btnAddGsmChip" class="btn-sm">+ Add Option</button>
+                            </div>
+                        </div>
+
+                        <div class="full builder-box">
+                            <div class="admin-panel-head" style="margin-bottom:8px">
+                                <div>
+                                    <small>COLOR SWATCHES</small>
+                                    <h3 style="margin:2px 0 0;font-size:15px">Select Available Colors</h3>
+                                </div>
+                                <span class="badge quoted" id="colorSelectedCount"><?= count($editColors) ?> selected</span>
+                            </div>
+                            <div class="chip-grid" id="colorPresetGrid">
+                                <?php foreach ($palette as $cname => $chex):
+                                    $checked = in_array(strtolower($cname), $editColorNames, true);
+                                    ?>
+                                    <label class="sel-chip color-chip <?= $checked ? 'is-active' : '' ?>">
+                                        <input type="checkbox" name="preset_colors[]" value="<?= e($cname) ?>" <?= $checked ? 'checked' : '' ?>>
+                                        <i class="swatch-dot" style="background:<?= e($chex) ?>"></i>
+                                        <span><?= e($cname) ?></span>
+                                    </label>
+                                <?php endforeach; ?>
+                                <?php foreach ($customColorsArr as $cc): ?>
+                                    <label class="sel-chip color-chip is-active is-custom">
+                                        <input type="checkbox" name="custom_color_items[]" value="<?= e($cc['name'] . ':' . $cc['hex']) ?>" checked>
+                                        <i class="swatch-dot" style="background:<?= e($cc['hex']) ?>"></i>
+                                        <span><?= e($cc['name']) ?></span>
+                                        <button type="button" class="chip-rm" title="Remove color">×</button>
+                                    </label>
+                                <?php endforeach; ?>
+                            </div>
+                            <div class="color-adder">
+                                <input type="color" id="customColorHex" value="#556b2f" aria-label="Pick custom color">
+                                <input type="text" id="customColorName" maxlength="40" placeholder="Custom color name (e.g. Olive Green)">
+                                <button type="button" id="btnAddColorChip" class="btn-sm">+ Add Custom Color</button>
+                            </div>
+                        </div>
+
+                        <label>Listed Price
+                            <input name="listed_price" maxlength="80" value="<?= e($edit['listed_price'] ?? '') ?>" placeholder="e.g. 90 INR/kg or Request Quote">
+                        </label>
+                        <label>Availability
+                            <input name="availability" list="adminAvailList" maxlength="120" value="<?= e($edit['availability'] ?? '') ?>" placeholder="e.g. In stock; bulk &amp; retail">
+                            <datalist id="adminAvailList">
+                                <option value="In stock; bulk & retail orders"></option>
+                                <option value="Listed in stock; reconfirm"></option>
+                                <option value="Confirm"></option>
+                                <option value="Made to order"></option>
+                            </datalist>
+                        </label>
+                        <label class="full">Brand
+                            <input name="brand" maxlength="80" value="<?= e($edit['brand'] ?? 'SMART') ?>" placeholder="SMART">
+                        </label>
+
+                        <div class="full media-manager-box">
+                            <div class="admin-panel-head" style="margin-bottom:10px">
+                                <div>
+                                    <small>PRODUCT GALLERY &amp; PRIMARY BANNER</small>
+                                    <h3 style="margin:2px 0 0;font-size:16px">Upload Multiple Images &amp; Switch Primary Cover</h3>
+                                </div>
+                                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                                    <span id="prodNewBadge" class="badge quoted" style="display:none">0 New Selected</span>
+                                    <button type="button" id="prodClearNewBtn" class="btn-sm danger" style="display:none">Clear New</button>
+                                </div>
+                            </div>
+
+                            <div id="prodExistingGrid" class="media-grid">
+                                <?php foreach ($editImages as $idx => $imgPath): ?>
+                                    <div class="media-card <?= $idx === 0 ? 'is-primary' : '' ?>" data-path="<?= e($imgPath) ?>">
+                                        <input type="hidden" name="existing_images[]" value="<?= e($imgPath) ?>">
+                                        <div class="media-card-top">
+                                            <span class="media-primary-badge">★ Primary</span>
+                                            <span class="media-idx-badge">Gallery #<?= $idx + 1 ?></span>
+                                            <button type="button" class="mc-top-del" title="Remove image">×</button>
+                                        </div>
+                                        <div class="media-card-img">
+                                            <img src="<?= e(img_opt($imgPath, 'thumb', '../')) ?>" alt="Product image <?= $idx + 1 ?>">
+                                        </div>
+                                        <div class="media-card-actions">
+                                            <button type="button" class="mc-btn mc-primary" title="Set as Primary Banner">★ Set as Primary</button>
+                                            <div class="mc-move-pair">
+                                                <button type="button" class="mc-btn mc-left" title="Move Left">‹</button>
+                                                <button type="button" class="mc-btn mc-right" title="Move Right">›</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                <?php endforeach; ?>
+                            </div>
+                            <p id="prodEmptyMediaHint" class="media-empty-hint" <?= $editImages ? 'hidden' : '' ?>>No product images selected yet. Drag &amp; drop photos below or pick from the visual library.</p>
+
+                            <div class="upload-dropzone" id="prodDropzone" tabindex="0" role="button" aria-label="Upload multiple product images">
+                                <div class="dz-icon">☁</div>
+                                <strong>Click to Upload or Drag &amp; Drop Multiple Product Images</strong>
+                                <span>PNG, JPG or WebP (max 5 MB each · up to 12 images · auto-optimized to WebP)</span>
+                            </div>
+                            <input type="file" name="photos[]" id="prodPhotosInput" multiple accept="image/jpeg,image/png,image/webp" hidden>
+
+                            <label class="primary-new-toggle">
+                                <input style="width:auto;margin:0" type="checkbox" name="set_new_primary" value="1" <?= empty($editImages) ? 'checked' : '' ?>>
+                                <span>Set first newly uploaded image as Primary (Main Cover Image)</span>
+                            </label>
+
+                            <div id="prodNewPreviews" class="media-grid media-new-grid"></div>
+
+                            <details class="asset-picker-wrap">
+                                <summary>Or choose from existing website image library (<?= count($availableImages) ?> assets)</summary>
+                                <div class="asset-picker-grid" id="prodAssetGrid">
+                                    <?php foreach ($availableImages as $imgFile): ?>
+                                        <button type="button" class="asset-tile" data-file="<?= e($imgFile) ?>" data-thumb="<?= e(img_opt($imgFile, 'thumb', '../')) ?>" title="Add <?= e($imgFile) ?>">
+                                            <img loading="lazy" decoding="async" src="<?= e(img_opt($imgFile, 'thumb', '../')) ?>" alt="<?= e($imgFile) ?>">
+                                            <span><?= e($imgFile) ?></span>
+                                        </button>
                                     <?php endforeach; ?>
                                 </div>
-                            </td>
-                            <td data-label="Category"><?= e($p['category']) ?></td>
-                            <td data-label="GSM / Price"><?= e(($p['gsm'] ?: 'Custom') . ' · ' . ($p['listed_price'] ?: 'Quote')) ?></td>
-                            <td data-label="Status"><span class="badge <?= !empty($p['published']) ? 'pub' : 'draft' ?>"><?= !empty($p['published']) ? 'Published' : 'Draft' ?></span></td>
-                            <td data-label="Actions" class="td-actions">
-                                <div class="td-actions-wrap">
-                                    <a class="btn-sm admin-ajax-nav" href="?tab=products&edit=<?= e($p['id']) ?>">Edit</a>
-                                    <?php action_btn('delete_product', $p['id'], 'Delete', 'btn-sm danger'); ?>
-                                </div>
-                            </td>
-                        </tr>
-                    <?php endforeach; ?>
-                    </tbody>
-                </table>
+                            </details>
+                        </div>
+
+                        <label class="full">
+                            <span class="field-head-row">
+                                <span>Description (max 2500 chars)</span>
+                                <span class="char-count" data-for="pDesc"><?= mb_strlen((string)($edit['description'] ?? ''), 'UTF-8') ?> / 2500</span>
+                            </span>
+                            <textarea id="pDesc" name="description" maxlength="2500" placeholder="Product overview and intended applications"><?= e($edit['description'] ?? '') ?></textarea>
+                        </label>
+                        <div class="full" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+                            <label style="display:inline-flex;align-items:center;gap:8px;font-weight:600">
+                                <input style="width:auto;margin:0" type="checkbox" name="published" <?= !isset($edit['id']) || !empty($edit['published']) ? 'checked' : '' ?>>
+                                Published on website
+                            </label>
+                            <div style="display:flex;gap:10px;flex-wrap:wrap">
+                                <a class="btn outline admin-ajax-nav" href="?tab=products">Cancel</a>
+                                <button class="btn"><?= $edit ? 'Update Product' : 'Create Product' ?></button>
+                            </div>
+                        </div>
+                    </form>
                 </div>
-            </div>
+            <?php else: ?>
+                <div class="admin-panel table-panel">
+                    <div class="admin-table-bar">
+                        <div class="admin-panel-head" style="margin-bottom:0">
+                            <div>
+                                <h2 style="font-size:18px;margin:0">Catalogue Products (<?= count($d['products']) ?>)</h2>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                                <input type="search" class="admin-table-filter" data-target="#productsTable tbody tr" maxlength="80" placeholder="Search product, category, GSM...">
+                                <a class="btn admin-ajax-nav" href="?tab=products&new=1">+ Add New Product</a>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="table-scroll">
+                    <table class="admin-table responsive-table" id="productsTable">
+                        <thead>
+                        <tr>
+                            <th>Image</th>
+                            <th>Product</th>
+                            <th>Category</th>
+                            <th>GSM / Price</th>
+                            <th>Status</th>
+                            <th>Actions</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ($d['products'] as $p):
+                            $pColors = parse_product_colors($p['colors'] ?? '', $p['category'] ?? '');
+                            $pImgCount = count(product_gallery_list($p));
+                            ?>
+                            <tr>
+                                <td data-label="Image"><img class="admin-thumb" loading="lazy" decoding="async" width="68" height="48" src="<?= e(img_opt($p['image'], 'thumb', '../')) ?>" alt="<?= e($p['name']) ?>"></td>
+                                <td data-label="Product">
+                                    <strong><?= e($p['name']) ?></strong><br>
+                                    <small style="color:var(--muted);text-transform:none;letter-spacing:0"><?= e($p['material'] ?: 'Standard') ?> · <?= $pImgCount ?> photos</small>
+                                    <div style="display:flex;gap:4px;margin-top:4px;flex-wrap:wrap">
+                                        <?php foreach ($pColors as $pc): ?>
+                                            <span title="<?= e($pc['name']) ?>" style="width:12px;height:12px;border-radius:50%;background:<?= e($pc['hex']) ?>;border:1px solid rgba(0,0,0,0.2);display:inline-block"></span>
+                                        <?php endforeach; ?>
+                                    </div>
+                                </td>
+                                <td data-label="Category"><?= e($p['category']) ?></td>
+                                <td data-label="GSM / Price"><?= e(($p['gsm'] ?: 'Custom') . ' · ' . ($p['listed_price'] ?: 'Quote')) ?></td>
+                                <td data-label="Status"><span class="badge <?= !empty($p['published']) ? 'pub' : 'draft' ?>"><?= !empty($p['published']) ? 'Published' : 'Draft' ?></span></td>
+                                <td data-label="Actions" class="td-actions">
+                                    <div class="td-actions-wrap">
+                                        <a class="btn-sm admin-ajax-nav" href="?tab=products&edit=<?= e($p['id']) ?>">Edit</a>
+                                        <?php action_btn('delete_product', $p['id'], 'Delete', 'btn-sm danger'); ?>
+                                    </div>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                    </div>
+                </div>
+            <?php endif; ?>
 
         <?php elseif ($tab === 'gallery'):
             $editG = [];
@@ -887,99 +999,110 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                     $editG = $g;
                 }
             }
-            $currGImg = $editG['image'] ?? 'truck.webp';
-            ?>
-            <div class="admin-panel" id="galleryFormCard">
-                <div class="admin-panel-head">
-                    <div>
-                        <small><?= $editG ? 'EDITING APPLICATION' : 'APPLICATIONS GALLERY' ?></small>
-                        <h2 style="font-size:22px;margin:2px 0 0"><?= $editG ? 'Edit: ' . e($editG['name']) : 'Add Gallery Application' ?></h2>
-                    </div>
-                    <?php if ($editG): ?>
-                        <a class="btn outline admin-ajax-nav" href="?tab=gallery">+ Add New Instead</a>
-                    <?php endif; ?>
-                </div>
-                <form method="post" enctype="multipart/form-data" class="admin-form-grid" id="galleryForm">
-                    <?php token(); ?>
-                    <input type="hidden" name="action" value="save_gallery">
-                    <input type="hidden" name="id" value="<?= e($editG['id'] ?? '') ?>">
-                    <label>Application Title *
-                        <input name="name" required minlength="2" maxlength="120" value="<?= e($editG['name'] ?? '') ?>" placeholder="e.g. Farm pond lining">
-                    </label>
-                    <label>Select Existing Image
-                        <select name="image" id="galImageSelect">
-                            <?php if (str_starts_with($currGImg, 'uploads/')): ?>
-                                <option value="<?= e($currGImg) ?>" data-preview="<?= e(img_opt($currGImg, 'card', '../')) ?>" selected><?= e($currGImg) ?> (Uploaded)</option>
-                            <?php endif; ?>
-                            <?php foreach ($availableImages as $imgFile): ?>
-                                <option value="<?= e($imgFile) ?>" data-preview="<?= e(img_opt($imgFile, 'card', '../')) ?>" <?= $currGImg === $imgFile ? 'selected' : '' ?>><?= e($imgFile) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                    </label>
-                    <div class="full media-manager-box">
-                        <div class="gal-upload-split">
-                            <div class="gal-preview-box">
-                                <small>Current / Selected Preview</small>
-                                <img id="galPreviewImg" src="<?= e(img_opt($currGImg, 'card', '../')) ?>" alt="Gallery preview">
-                            </div>
-                            <div class="gal-dz-col">
-                                <div class="upload-dropzone" id="galDropzone" tabindex="0" role="button" aria-label="Upload gallery application image">
-                                    <div class="dz-icon">☁</div>
-                                    <strong>Drag &amp; drop a new image, or click to upload</strong>
-                                    <span>JPG, PNG, WebP · up to 5 MB · replaces current selection</span>
-                                </div>
-                                <input type="file" name="photo" id="galPhotoInput" accept="image/jpeg,image/png,image/webp" hidden>
-                                <div id="galNewStatus" class="gal-new-status" style="display:none">
-                                    <span id="galNewName"></span>
-                                    <button type="button" id="galClearBtn" class="btn-sm danger">Remove</button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <label class="full">
-                        <span class="field-head-row">
-                            <span>Description (max 400 chars)</span>
-                            <span class="char-count" data-for="gDesc"><?= mb_strlen((string)($editG['description'] ?? ''), 'UTF-8') ?> / 400</span>
-                        </span>
-                        <textarea id="gDesc" name="description" maxlength="400" placeholder="Short caption describing application"><?= e($editG['description'] ?? '') ?></textarea>
-                    </label>
-                    <div class="full" style="display:flex;gap:10px;justify-content:flex-end">
-                        <?php if ($editG): ?><a class="btn outline admin-ajax-nav" href="?tab=gallery">Cancel</a><?php endif; ?>
-                        <button class="btn"><?= $editG ? 'Update Gallery Item' : 'Save Gallery Item' ?></button>
-                    </div>
-                </form>
-            </div>
-
-            <div class="admin-panel table-panel">
-                <div class="admin-table-bar">
-                    <div class="admin-panel-head" style="margin-bottom:0">
+            $showGalForm = !empty($editG) || isset($_GET['new']) || (($_POST['action'] ?? '') === 'save_gallery' && $error !== '');
+            if ($showGalForm):
+                $currGImg = $editG['image'] ?? 'truck.webp';
+                ?>
+                <div class="admin-panel" id="galleryFormCard">
+                    <div class="admin-panel-head">
                         <div>
-                            <h2 style="font-size:18px;margin:0">Applications Gallery (<?= count($d['gallery']) ?>)</h2>
+                            <small><?= $editG ? 'EDITING APPLICATION' : 'NEW GALLERY APPLICATION' ?></small>
+                            <h2 style="font-size:22px;margin:2px 0 0"><?= $editG ? 'Edit: ' . e($editG['name']) : 'Add Gallery Application' ?></h2>
                         </div>
-                        <input type="search" class="admin-table-filter" data-target="#galleryTable tbody tr" maxlength="80" placeholder="Search applications...">
+                        <a class="btn outline admin-ajax-nav" href="?tab=gallery">← Back to Gallery</a>
+                    </div>
+                    <form method="post" enctype="multipart/form-data" class="admin-form-grid" id="galleryForm">
+                        <?php token(); ?>
+                        <input type="hidden" name="action" value="save_gallery">
+                        <input type="hidden" name="id" value="<?= e($editG['id'] ?? '') ?>">
+                        <input type="hidden" name="image" id="galImageInput" value="<?= e($currGImg) ?>">
+
+                        <label class="full">Application Title *
+                            <input name="name" required minlength="2" maxlength="120" value="<?= e($editG['name'] ?? '') ?>" placeholder="e.g. Farm pond lining">
+                        </label>
+
+                        <div class="full media-manager-box">
+                            <div class="gal-upload-split">
+                                <div class="gal-preview-box">
+                                    <small>Selected Application Image</small>
+                                    <img id="galPreviewImg" src="<?= e(img_opt($currGImg, 'card', '../')) ?>" alt="Gallery preview">
+                                    <span class="gal-selected-name" id="galSelectedLabel"><?= e($currGImg) ?></span>
+                                </div>
+                                <div class="gal-dz-col">
+                                    <div class="upload-dropzone" id="galDropzone" tabindex="0" role="button" aria-label="Upload gallery application image">
+                                        <div class="dz-icon">☁</div>
+                                        <strong>Drag &amp; drop a photo here, or click to upload</strong>
+                                        <span>JPG, PNG or WebP (max 5 MB · auto-optimized to WebP)</span>
+                                    </div>
+                                    <input type="file" name="photo" id="galPhotoInput" accept="image/jpeg,image/png,image/webp" hidden>
+                                    <div id="galNewStatus" class="gal-new-status" style="display:none">
+                                        <span id="galNewName"></span>
+                                        <button type="button" id="galClearBtn" class="btn-sm danger">Remove</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <details class="asset-picker-wrap">
+                                <summary>Or choose from existing website image library (<?= count($availableImages) ?> assets)</summary>
+                                <div class="asset-picker-grid" id="galAssetGrid">
+                                    <?php foreach ($availableImages as $imgFile): ?>
+                                        <button type="button" class="asset-tile <?= $currGImg === $imgFile ? 'is-selected' : '' ?>" data-file="<?= e($imgFile) ?>" data-preview="<?= e(img_opt($imgFile, 'card', '../')) ?>" title="Select <?= e($imgFile) ?>">
+                                            <img loading="lazy" decoding="async" src="<?= e(img_opt($imgFile, 'thumb', '../')) ?>" alt="<?= e($imgFile) ?>">
+                                            <span><?= e($imgFile) ?></span>
+                                        </button>
+                                    <?php endforeach; ?>
+                                </div>
+                            </details>
+                        </div>
+
+                        <label class="full">
+                            <span class="field-head-row">
+                                <span>Description (max 400 chars)</span>
+                                <span class="char-count" data-for="gDesc"><?= mb_strlen((string)($editG['description'] ?? ''), 'UTF-8') ?> / 400</span>
+                            </span>
+                            <textarea id="gDesc" name="description" maxlength="400" placeholder="Short caption describing application"><?= e($editG['description'] ?? '') ?></textarea>
+                        </label>
+                        <div class="full" style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
+                            <a class="btn outline admin-ajax-nav" href="?tab=gallery">Cancel</a>
+                            <button class="btn"><?= $editG ? 'Update Gallery Item' : 'Save Gallery Item' ?></button>
+                        </div>
+                    </form>
+                </div>
+            <?php else: ?>
+                <div class="admin-panel table-panel">
+                    <div class="admin-table-bar">
+                        <div class="admin-panel-head" style="margin-bottom:0">
+                            <div>
+                                <h2 style="font-size:18px;margin:0">Applications Gallery (<?= count($d['gallery']) ?>)</h2>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                                <input type="search" class="admin-table-filter" data-target="#galleryTable tbody tr" maxlength="80" placeholder="Search applications...">
+                                <a class="btn admin-ajax-nav" href="?tab=gallery&new=1">+ Add Application</a>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="table-scroll">
+                    <table class="admin-table responsive-table" id="galleryTable">
+                        <thead><tr><th>Image</th><th>Application</th><th>Description</th><th>Actions</th></tr></thead>
+                        <tbody>
+                        <?php foreach ($d['gallery'] as $g): ?>
+                            <tr>
+                                <td data-label="Image"><img class="admin-thumb" loading="lazy" decoding="async" width="68" height="48" src="<?= e(img_opt($g['image'], 'thumb', '../')) ?>" alt="<?= e($g['name']) ?>"></td>
+                                <td data-label="Application"><strong><?= e($g['name']) ?></strong></td>
+                                <td data-label="Description"><?= e($g['description']) ?></td>
+                                <td data-label="Actions" class="td-actions">
+                                    <div class="td-actions-wrap">
+                                        <a class="btn-sm admin-ajax-nav" href="?tab=gallery&edit=<?= e($g['id']) ?>">Edit</a>
+                                        <?php action_btn('delete_gallery', $g['id'], 'Delete', 'btn-sm danger'); ?>
+                                    </div>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
                     </div>
                 </div>
-                <div class="table-scroll">
-                <table class="admin-table responsive-table" id="galleryTable">
-                    <thead><tr><th>Image</th><th>Application</th><th>Description</th><th>Actions</th></tr></thead>
-                    <tbody>
-                    <?php foreach ($d['gallery'] as $g): ?>
-                        <tr>
-                            <td data-label="Image"><img class="admin-thumb" loading="lazy" decoding="async" width="68" height="48" src="<?= e(img_opt($g['image'], 'thumb', '../')) ?>" alt="<?= e($g['name']) ?>"></td>
-                            <td data-label="Application"><strong><?= e($g['name']) ?></strong></td>
-                            <td data-label="Description"><?= e($g['description']) ?></td>
-                            <td data-label="Actions" class="td-actions">
-                                <div class="td-actions-wrap">
-                                    <a class="btn-sm admin-ajax-nav" href="?tab=gallery&edit=<?= e($g['id']) ?>">Edit</a>
-                                    <?php action_btn('delete_gallery', $g['id'], 'Delete', 'btn-sm danger'); ?>
-                                </div>
-                            </td>
-                        </tr>
-                    <?php endforeach; ?>
-                    </tbody>
-                </table>
-                </div>
-            </div>
+            <?php endif; ?>
 
         <?php elseif ($tab === 'enquiries'):
             $allEnq = array_reverse($d['enquiries']);
@@ -1378,14 +1501,40 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
     counter.classList.toggle('near-limit', max && el.value.length >= (+max * 0.9));
   };
 
+  const syncChipCounts = () => {
+    const gGrid = document.getElementById('gsmPresetGrid');
+    const gCnt = document.getElementById('gsmSelectedCount');
+    if (gGrid && gCnt) {
+      const n = gGrid.querySelectorAll('input[type="checkbox"]:checked').length;
+      gCnt.textContent = `${n} selected`;
+    }
+    const cGrid = document.getElementById('colorPresetGrid');
+    const cCnt = document.getElementById('colorSelectedCount');
+    if (cGrid && cCnt) {
+      const n = cGrid.querySelectorAll('input[type="checkbox"]:checked').length;
+      cCnt.textContent = `${n} selected`;
+    }
+    document.querySelectorAll('.sel-chip').forEach((chip) => {
+      const cb = chip.querySelector('input[type="checkbox"]');
+      if (cb) chip.classList.toggle('is-active', cb.checked);
+    });
+  };
+
   const syncPrimaryHighlights = () => {
     const existingGrid = document.getElementById('prodExistingGrid');
+    const emptyHint = document.getElementById('prodEmptyMediaHint');
     const newPrimaryInput = document.getElementById('prodNewPrimaryIdx');
     if (newPrimaryInput) newPrimaryInput.value = String(newPrimaryIdx);
     if (!existingGrid) return;
     const cards = Array.from(existingGrid.querySelectorAll('.media-card'));
+    if (emptyHint) emptyHint.hidden = cards.length > 0;
     cards.forEach((c, idx) => {
-      c.classList.toggle('is-primary', newPrimaryIdx < 0 && idx === 0);
+      const isPrim = newPrimaryIdx < 0 && idx === 0;
+      c.classList.toggle('is-primary', isPrim);
+      const idxBadge = c.querySelector('.media-idx-badge');
+      if (idxBadge) idxBadge.textContent = `Gallery #${idx + 1}`;
+      const pBtn = c.querySelector('.mc-primary');
+      if (pBtn) pBtn.textContent = isPrim ? '✓ Primary Banner' : '★ Set as Primary';
     });
   };
 
@@ -1498,6 +1647,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
       newPrimaryIdx = -1;
     }
     document.querySelectorAll('textarea[maxlength]').forEach(syncCharCount);
+    syncChipCounts();
     syncPrimaryHighlights();
 
     const prodDz = document.getElementById('prodDropzone');
@@ -1599,7 +1749,70 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
     });
   });
 
+  document.addEventListener('change', (e) => {
+    if (e.target.closest('.sel-chip')) syncChipCounts();
+  });
+
   document.addEventListener('click', async (e) => {
+    const rmChip = e.target.closest('.chip-rm');
+    if (rmChip) {
+      e.preventDefault();
+      e.stopPropagation();
+      rmChip.closest('.sel-chip')?.remove();
+      syncChipCounts();
+      return;
+    }
+
+    const addGsmBtn = e.target.closest('#btnAddGsmChip');
+    if (addGsmBtn) {
+      const inp = document.getElementById('customGsmInput');
+      const grid = document.getElementById('gsmPresetGrid');
+      const val = (inp?.value || '').trim().slice(0, 50);
+      if (!val || !grid) return;
+      const existing = Array.from(grid.querySelectorAll('input[type="checkbox"]')).find((c) => c.value.toLowerCase() === val.toLowerCase());
+      if (existing) {
+        existing.checked = true;
+      } else {
+        const lbl = document.createElement('label');
+        lbl.className = 'sel-chip is-active is-custom';
+        lbl.innerHTML = `<input type="checkbox" name="gsm_options_arr[]" checked><span></span><button type="button" class="chip-rm" title="Remove">×</button>`;
+        lbl.querySelector('input').value = val;
+        lbl.querySelector('span').textContent = val;
+        grid.appendChild(lbl);
+      }
+      inp.value = '';
+      syncChipCounts();
+      return;
+    }
+
+    const addColorBtn = e.target.closest('#btnAddColorChip');
+    if (addColorBtn) {
+      const nameInp = document.getElementById('customColorName');
+      const hexInp = document.getElementById('customColorHex');
+      const grid = document.getElementById('colorPresetGrid');
+      const cname = (nameInp?.value || '').trim().replace(/[:,]/g, ' ').slice(0, 40);
+      const hex = (hexInp?.value || '#0f5cc0').trim();
+      if (!cname || !grid) {
+        nameInp?.focus();
+        return;
+      }
+      const existing = Array.from(grid.querySelectorAll('input[type="checkbox"]')).find((c) => c.value.split(':')[0].toLowerCase() === cname.toLowerCase());
+      if (existing) {
+        existing.checked = true;
+      } else {
+        const lbl = document.createElement('label');
+        lbl.className = 'sel-chip color-chip is-active is-custom';
+        lbl.innerHTML = `<input type="checkbox" name="custom_color_items[]" checked><i class="swatch-dot"></i><span></span><button type="button" class="chip-rm" title="Remove color">×</button>`;
+        lbl.querySelector('input').value = `${cname}:${hex}`;
+        lbl.querySelector('.swatch-dot').style.background = hex;
+        lbl.querySelector('span').textContent = cname;
+        grid.appendChild(lbl);
+      }
+      nameInp.value = '';
+      syncChipCounts();
+      return;
+    }
+
     const clearNew = e.target.closest('#prodClearNewBtn');
     if (clearNew) {
       queuedProdFiles = [];
@@ -1608,21 +1821,19 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
       return;
     }
 
-    const addLib = e.target.closest('#btnAddExistingImg');
-    if (addLib) {
-      const sel = document.getElementById('prodAssetSelect');
+    const prodTile = e.target.closest('#prodAssetGrid .asset-tile');
+    if (prodTile) {
       const grid = document.getElementById('prodExistingGrid');
-      const opt = sel?.selectedOptions?.[0];
-      if (!sel || !grid || !opt) return;
-      const val = opt.value;
-      const thumb = opt.dataset.thumb || ('../assets/images/' + val);
+      const val = prodTile.dataset.file;
+      const thumb = prodTile.dataset.thumb;
+      if (!grid || !val) return;
       if (grid.querySelector(`.media-card[data-path="${CSS.escape(val)}"]`)) {
         return;
       }
       const card = document.createElement('div');
       card.className = 'media-card';
       card.dataset.path = val;
-      card.innerHTML = `<input type="hidden" name="existing_images[]" value=""><img alt=""><span class="media-primary-badge">Primary Banner</span><div class="media-card-actions"><button type="button" class="mc-btn mc-primary" title="Set as Primary Banner">★ Primary</button><button type="button" class="mc-btn mc-left" title="Move Left">‹</button><button type="button" class="mc-btn mc-right" title="Move Right">›</button><button type="button" class="mc-btn mc-del" title="Remove Image">×</button></div>`;
+      card.innerHTML = `<input type="hidden" name="existing_images[]" value=""><div class="media-card-top"><span class="media-primary-badge">★ Primary</span><span class="media-idx-badge">Gallery</span><button type="button" class="mc-top-del" title="Remove image">×</button></div><div class="media-card-img"><img alt=""></div><div class="media-card-actions"><button type="button" class="mc-btn mc-primary" title="Set as Primary Banner">★ Set as Primary</button><div class="mc-move-pair"><button type="button" class="mc-btn mc-left" title="Move Left">‹</button><button type="button" class="mc-btn mc-right" title="Move Right">›</button></div></div>`;
       card.querySelector('input').value = val;
       card.querySelector('img').src = thumb;
       card.querySelector('img').alt = val;
@@ -1631,7 +1842,24 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
       return;
     }
 
-    const mediaBtn = e.target.closest('#prodExistingGrid .mc-btn');
+    const galTile = e.target.closest('#galAssetGrid .asset-tile');
+    if (galTile) {
+      const imgInput = document.getElementById('galImageInput');
+      const galImg = document.getElementById('galPreviewImg');
+      const galLabel = document.getElementById('galSelectedLabel');
+      const fileInp = document.getElementById('galPhotoInput');
+      const galStatus = document.getElementById('galNewStatus');
+      if (fileInp) fileInp.value = '';
+      if (galStatus) galStatus.style.display = 'none';
+      if (imgInput) imgInput.value = galTile.dataset.file || '';
+      if (galImg && galTile.dataset.preview) galImg.src = galTile.dataset.preview;
+      if (galLabel) galLabel.textContent = galTile.dataset.file || '';
+      document.querySelectorAll('#galAssetGrid .asset-tile').forEach((t) => t.classList.remove('is-selected'));
+      galTile.classList.add('is-selected');
+      return;
+    }
+
+    const mediaBtn = e.target.closest('#prodExistingGrid .mc-btn, #prodExistingGrid .mc-top-del');
     if (mediaBtn) {
       const card = mediaBtn.closest('.media-card');
       const grid = document.getElementById('prodExistingGrid');
@@ -1644,11 +1872,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
         grid.insertBefore(card, card.previousElementSibling);
       } else if (mediaBtn.classList.contains('mc-right') && card.nextElementSibling) {
         grid.insertBefore(card.nextElementSibling, card);
-      } else if (mediaBtn.classList.contains('mc-del')) {
-        if (grid.children.length <= 1 && queuedProdFiles.length === 0) {
-          alert('Keep at least one product image or upload a replacement first.');
-          return;
-        }
+      } else if (mediaBtn.classList.contains('mc-top-del')) {
         card.remove();
       }
       syncPrimaryHighlights();
