@@ -922,12 +922,12 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                             </span>
                             <textarea id="pDesc" name="description" maxlength="2500" placeholder="Product overview and intended applications"><?= e($edit['description'] ?? '') ?></textarea>
                         </label>
-                        <div class="full" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+                        <div class="full admin-prod-submit-row">
                             <label style="display:inline-flex;align-items:center;gap:8px;font-weight:600">
                                 <input style="width:auto;margin:0" type="checkbox" name="published" <?= !isset($edit['id']) || !empty($edit['published']) ? 'checked' : '' ?>>
                                 Published on website
                             </label>
-                            <div style="display:flex;gap:10px;flex-wrap:wrap">
+                            <div class="admin-form-actions">
                                 <a class="btn outline admin-ajax-nav" href="?tab=products">Cancel</a>
                                 <button class="btn"><?= $edit ? 'Update Product' : 'Create Product' ?></button>
                             </div>
@@ -941,7 +941,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                             <div>
                                 <h2 style="font-size:18px;margin:0">Catalogue Products (<?= count($d['products']) ?>)</h2>
                             </div>
-                            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                            <div class="admin-table-bar-actions">
                                 <input type="search" class="admin-table-filter" data-target="#productsTable tbody tr" maxlength="80" placeholder="Search product, category, GSM...">
                                 <a class="btn admin-ajax-nav" href="?tab=products&new=1">+ Add New Product</a>
                             </div>
@@ -1062,7 +1062,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                             </span>
                             <textarea id="gDesc" name="description" maxlength="400" placeholder="Short caption describing application"><?= e($editG['description'] ?? '') ?></textarea>
                         </label>
-                        <div class="full" style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
+                        <div class="full admin-form-actions">
                             <a class="btn outline admin-ajax-nav" href="?tab=gallery">Cancel</a>
                             <button class="btn"><?= $editG ? 'Update Gallery Item' : 'Save Gallery Item' ?></button>
                         </div>
@@ -1075,7 +1075,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                             <div>
                                 <h2 style="font-size:18px;margin:0">Applications Gallery (<?= count($d['gallery']) ?>)</h2>
                             </div>
-                            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                            <div class="admin-table-bar-actions">
                                 <input type="search" class="admin-table-filter" data-target="#galleryTable tbody tr" maxlength="80" placeholder="Search applications...">
                                 <a class="btn admin-ajax-nav" href="?tab=gallery&new=1">+ Add Application</a>
                             </div>
@@ -1123,15 +1123,15 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                         </div>
                     <?php endif; ?>
                     <div class="enq-body">
-                        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
-                            <div>
+                        <div class="enq-card-head">
+                            <div class="enq-card-badges">
                                 <span class="badge <?= $stClass ?>"><?= e($r['status']) ?></span>
                                 <span class="badge <?= $isProd ? 'quoted' : 'draft' ?>"><?= $isProd ? 'Product Enquiry' : 'Normal Enquiry' ?></span>
-                                <h3 style="display:inline-block;margin:0 0 0 8px"><?= e($r['product'] ?: 'General Enquiry') ?></h3>
+                                <h3><?= e($r['product'] ?: 'General Enquiry') ?></h3>
                             </div>
-                            <small style="color:var(--muted);text-transform:none;letter-spacing:0">Ref: <?= e($r['id']) ?> · <?= e(substr($r['date'] ?? '', 0, 10)) ?></small>
+                            <small class="enq-ref">Ref: <?= e($r['id']) ?> · <?= e(substr($r['date'] ?? '', 0, 10)) ?></small>
                         </div>
-                        <p style="margin:12px 0 6px">
+                        <p class="enq-meta" style="margin:12px 0 6px">
                             <strong><?= e($r['name']) ?></strong><?= !empty($r['company']) ? ' · ' . e($r['company']) : '' ?> ·
                             <a href="mailto:<?= e($r['email']) ?>"><?= e($r['email']) ?></a> ·
                             <a href="tel:<?= e($r['phone']) ?>"><?= e($r['phone']) ?></a>
@@ -1148,13 +1148,13 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                         if ($specParts): ?>
                             <p style="margin:4px 0;color:var(--navy)"><?= implode(' · ', $specParts) ?></p>
                         <?php endif; ?>
-                        <p style="color:var(--muted);margin:6px 0 14px"><?= e($r['message']) ?></p>
-                        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
-                            <form method="post" style="display:inline-flex;gap:8px;align-items:center">
+                        <p style="color:var(--muted);margin:6px 0 14px;overflow-wrap:anywhere"><?= e($r['message']) ?></p>
+                        <div class="enq-actions-row">
+                            <form method="post" class="enq-status-form">
                                 <?php token(); ?>
                                 <input type="hidden" name="action" value="status">
                                 <input type="hidden" name="id" value="<?= e($r['id']) ?>">
-                                <select name="status" style="width:auto;margin:0;padding:7px 10px">
+                                <select name="status">
                                     <?php foreach (['New', 'Contacted', 'Quoted', 'Closed'] as $st): ?>
                                         <option <?= $st === $r['status'] ? 'selected' : '' ?>><?= $st ?></option>
                                     <?php endforeach; ?>
@@ -1175,8 +1175,8 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                     <a class="pill <?= $etype === 'normal' ? 'active' : '' ?>" href="?tab=enquiries&etype=normal">Normal Enquiries (<?= count($normalEnq) ?>)</a>
                 </div>
                 <div class="shop-controls" style="flex-wrap:wrap">
-                    <input type="search" class="admin-table-filter" data-target=".enq-card" maxlength="80" placeholder="Filter by name, email, product, ref..." style="width:220px;margin:0;padding:8px 12px;border-radius:999px">
-                    <a class="btn-sm" href="?tab=enquiries&export=csv" download>Export CSV ↓</a>
+                    <input type="search" class="admin-table-filter enq-filter-input" data-target=".enq-card" maxlength="80" placeholder="Filter by name, email, product, ref...">
+                    <a class="btn-sm enq-export-btn" href="?tab=enquiries&export=csv" download>Export CSV ↓</a>
                 </div>
             </div>
 
@@ -1212,13 +1212,15 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
             <?php else: ?>
                 <?php foreach (array_reverse($d['reviews']) as $r): ?>
                     <article class="admin-panel">
-                        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+                        <div class="enq-card-head" style="margin-bottom:8px">
                             <h3 style="margin:0"><?= e($r['name']) ?> · <span style="color:#e59819"><?= str_repeat('★', (int)$r['rating']) ?></span></h3>
                             <span class="badge <?= !empty($r['approved']) ? 'pub' : 'draft' ?>"><?= !empty($r['approved']) ? 'Published' : 'Pending' ?></span>
                         </div>
-                        <p style="color:var(--muted);margin:10px 0 14px"><?= e($r['message']) ?></p>
-                        <?php action_btn('approve_review', $r['id'], !empty($r['approved']) ? 'Unpublish' : 'Approve & Publish', 'btn-sm', false); ?>
-                        <?php action_btn('delete_review', $r['id'], 'Delete', 'btn-sm danger'); ?>
+                        <p style="color:var(--muted);margin:10px 0 14px;overflow-wrap:anywhere"><?= e($r['message']) ?></p>
+                        <div class="td-actions-wrap">
+                            <?php action_btn('approve_review', $r['id'], !empty($r['approved']) ? 'Unpublish' : 'Approve & Publish', 'btn-sm', false); ?>
+                            <?php action_btn('delete_review', $r['id'], 'Delete', 'btn-sm danger'); ?>
+                        </div>
                     </article>
                 <?php endforeach; ?>
             <?php endif; ?>
@@ -1330,10 +1332,10 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                 </form>
 
                 <?php if ($brevoReady): ?>
-                    <form method="post" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+                    <form method="post" class="test-brevo-form">
                         <?php token(); ?>
                         <input type="hidden" name="action" value="test_brevo">
-                        <input type="email" name="test_to_email" required maxlength="160" value="<?= e($adminUser['email'] ?? '') ?>" placeholder="Recipient email for test" style="max-width:280px;margin:0">
+                        <input type="email" name="test_to_email" required maxlength="160" value="<?= e($adminUser['email'] ?? '') ?>" placeholder="Recipient email for test">
                         <button class="btn outline">Send Test Email →</button>
                     </form>
                 <?php endif; ?>
@@ -1464,10 +1466,10 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                         <a class="more" href="?tab=analytics">Analytics →</a>
                     </div>
                     <div class="shortcut-btns">
-                        <a class="btn" href="?tab=products">+ Add Product</a>
-                        <a class="btn outline" href="?tab=gallery">+ Add Gallery Item</a>
+                        <a class="btn admin-ajax-nav" href="?tab=products&new=1">+ Add Product</a>
+                        <a class="btn outline admin-ajax-nav" href="?tab=gallery&new=1">+ Add Gallery Item</a>
                         <a class="btn outline" href="?tab=enquiries&export=csv">Export Enquiries CSV</a>
-                        <a class="btn outline" href="?tab=settings">Brevo &amp; Security Settings</a>
+                        <a class="btn outline admin-ajax-nav" href="?tab=settings">Brevo &amp; Security Settings</a>
                     </div>
                 </div>
             </div>

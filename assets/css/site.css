@@ -2646,20 +2646,71 @@ footer small {
 }
 
 .chip-adder input[type="text"] {
-  flex: 1 1 180px;
+  flex: 1 1 200px;
   min-width: 0;
+  margin: 0;
+  height: 42px;
+}
+
+.chip-adder .btn-sm {
+  height: 42px;
+  padding: 0 16px;
+  flex-shrink: 0;
+}
+
+.color-adder {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.color-adder input[type="text"] {
+  margin: 0;
+  height: 42px;
+  min-width: 0;
+}
+
+.color-adder .btn-sm {
+  height: 42px;
+  padding: 0 16px;
+  white-space: nowrap;
 }
 
 .color-adder input[type="color"],
 #customColorHex {
   width: 44px;
-  height: 40px;
+  height: 42px;
   padding: 3px;
+  margin: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: #fff;
   cursor: pointer;
   flex: 0 0 auto;
+}
+
+.admin-table-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.admin-prod-submit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.admin-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .asset-picker-wrap {
@@ -2909,6 +2960,86 @@ footer small {
 .enq-body {
   flex: 1;
   min-width: 0;
+}
+
+.enq-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.enq-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.enq-card-badges h3 {
+  margin: 0;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+
+.enq-ref {
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.enq-meta {
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+
+.enq-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.enq-status-form {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.enq-status-form select {
+  width: auto;
+  min-width: 132px;
+  margin: 0;
+  padding: 7px 32px 7px 10px;
+  height: 36px;
+}
+
+.shop-controls .enq-filter-input {
+  width: min(240px, 100%);
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 999px;
+}
+
+.test-brevo-form {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.test-brevo-form input {
+  max-width: 280px;
+  margin: 0;
+  flex: 1 1 200px;
 }
 
 .badge {
@@ -3689,6 +3820,8 @@ dialog::backdrop {
   font-size: 11.5px;
   color: var(--muted);
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .char-count.near-limit {
@@ -4120,6 +4253,25 @@ dialog::backdrop {
     padding: 8px 12px;
   }
 
+  .hero-eyebrow {
+    font-size: 9.5px;
+    letter-spacing: 1px;
+    padding: 6px 10px;
+    max-width: 100%;
+    gap: 7px;
+  }
+
+  .pd-meta span {
+    min-width: 84px;
+  }
+
+  #pdQuoteBtn {
+    padding: 11px 10px;
+    font-size: 13px;
+    white-space: normal;
+    line-height: 1.25;
+  }
+
   .hero {
     min-height: 430px;
     padding: 44px 0 54px;
@@ -4412,6 +4564,78 @@ dialog::backdrop {
     flex-direction: column;
     align-items: flex-start;
   }
+
+  .admin-prod-submit-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .admin-form-actions {
+    width: 100%;
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .admin-form-actions .btn,
+  .admin-form-actions button,
+  .admin-form-actions a.btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .test-brevo-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .admin-form-grid > .full > .btn,
+  .test-brevo-form input,
+  .test-brevo-form .btn {
+    max-width: none;
+    width: 100%;
+    justify-content: center;
+  }
+
+  .enq-actions-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .enq-status-form {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    width: 100%;
+  }
+
+  .enq-status-form select {
+    width: 100%;
+    min-width: 0;
+    height: 40px;
+  }
+
+  .enq-status-form .btn-sm {
+    height: 40px;
+    padding: 0 14px;
+  }
+
+  .enq-actions-row > form:last-child,
+  .enq-actions-row > form:last-child .btn-sm {
+    width: 100%;
+    justify-content: center;
+    min-height: 40px;
+  }
+
+  .shop-controls .enq-filter-input {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .shop-controls .enq-export-btn {
+    width: 100%;
+    justify-content: center;
+    padding: 10px 14px;
+    font-size: 13px;
+  }
 }
 
 @media (max-width: 768px) {
@@ -4547,12 +4771,86 @@ dialog::backdrop {
   }
 
   .chip-adder {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .chip-adder input[type="text"] {
+    flex: none;
+    width: 100%;
+    height: 42px;
+  }
+
+  .chip-adder .btn-sm {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .color-adder {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+
+  .color-adder .btn-sm {
+    grid-column: 1 / -1;
+    width: 100%;
+    justify-content: center;
+  }
+
+  .admin-table-bar-actions {
+    width: 100%;
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .admin-table-bar-actions .btn {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .admin-head {
+    gap: 10px;
+    margin-bottom: 18px;
   }
 }
 
 @media (max-width: 480px) {
+  .admin-main {
+    padding: 16px 12px;
+  }
+
+  .admin-panel {
+    padding: 15px 13px;
+    border-radius: 10px;
+  }
+
+  .admin-head h1 {
+    font-size: 24px;
+  }
+
+  .sel-chip {
+    padding: 6px 10px;
+    font-size: 12.5px;
+    gap: 6px;
+  }
+
+  .upload-dropzone {
+    padding: 16px 12px;
+  }
+
+  .enq-ref {
+    white-space: normal;
+  }
+
+  .banner .btn,
+  .cta .btn,
+  .feature-split .btn,
+  .center-cta .btn,
+  .map-head .btn,
+  .contact-cards .btn {
+    width: 100%;
+    justify-content: center;
+  }
   .spec-table,
   .spec-table tbody,
   .spec-table tr,
@@ -4638,6 +4936,25 @@ dialog::backdrop {
     border-radius: 6px;
   }
 
+  .hero-eyebrow {
+    font-size: 9.5px;
+    letter-spacing: 1px;
+    padding: 6px 10px;
+    max-width: 100%;
+    gap: 7px;
+  }
+
+  .pd-meta span {
+    min-width: 84px;
+  }
+
+  #pdQuoteBtn {
+    padding: 11px 10px;
+    font-size: 13px;
+    white-space: normal;
+    line-height: 1.25;
+  }
+
   .hero {
     min-height: 360px;
     padding: 34px 0 42px;
@@ -4661,6 +4978,41 @@ dialog::backdrop {
 
   .foot-sub button {
     text-align: left;
+  }
+}
+
+@media (max-width: 360px) {
+  .brand-logo img {
+    height: 28px;
+    max-width: 96px;
+  }
+
+  .nav-actions .btn {
+    padding: 6px 8px;
+    font-size: 10.5px;
+  }
+
+  .pd-buy-row {
+    grid-template-columns: 1fr;
+  }
+
+  .qty-box {
+    justify-content: space-between;
+  }
+
+  .auth-card {
+    padding: 20px 14px;
+  }
+
+  .enq-media {
+    width: 100%;
+    max-width: 160px;
+  }
+
+  .enq-media img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 3;
   }
 }
 
