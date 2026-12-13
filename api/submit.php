@@ -19,7 +19,7 @@ $type = val('type', 20);
 if ($type === 'review') {
     rate('review_submit', 10, 3, 15);
 } elseif ($type === 'enquiry') {
-    rate('enquiry_submit', 10, 5, 10);
+    rate('enquiry_requests', 0, 30, 15);
 } else {
     http_response_code(400);
     exit(json_encode(['ok' => false, 'message' => 'Invalid request type.']));
@@ -81,7 +81,7 @@ if ($type === 'review') {
     $productName = val('product', 120);
     $productId = val('product_id', 40);
     $productImage = '';
-    foreach ($d['products'] as $prod) {
+    foreach (published($d) as $prod) {
         if (($productId !== '' && $prod['id'] === $productId) || ($productName !== '' && strcasecmp($prod['name'], $productName) === 0)) {
             $productId = $prod['id'];
             $productName = $prod['name'];
@@ -90,7 +90,7 @@ if ($type === 'review') {
         }
     }
     if ($productName !== '' && $productImage === '') {
-        foreach ($d['products'] as $prod) {
+        foreach (published($d) as $prod) {
             if (stripos($prod['name'], $productName) !== false || stripos($productName, $prod['name']) !== false) {
                 $productImage = $prod['image'];
                 $productId = $prod['id'];
@@ -116,6 +116,35 @@ if ($type === 'review') {
         'date' => date('c'),
     ];
     $key = 'enquiries';
+    $purpose = 'enquiry';
+    $fields = $row;
+    unset($fields['id'], $fields['date']);
+    $digest = hash('sha256', json_encode($fields, JSON_THROW_ON_ERROR));
+    $code = val('otp', 12);
+    if ($code === '') {
+        rate('enquiry_send', 5, 8, 15);
+        $challenge = email_challenge($email, $purpose, $d);
+        if (!$challenge['ok']) {
+            http_response_code(isset($challenge['retry_seconds']) ? 429 : 503);
+            if (isset($challenge['retry_seconds'])) header('Retry-After: ' . $challenge['retry_seconds']);
+            exit(json_encode($challenge));
+        }
+        $_SESSION['enquiry_digest'] = $digest;
+        http_response_code(202);
+        exit(json_encode(['ok'=>false, 'verification_required'=>true, 'message'=>$challenge['message']]));
+    }
+    if (!hash_equals($_SESSION['enquiry_digest'] ?? '', $digest)) {
+        http_response_code(422);
+        exit(json_encode(['ok'=>false, 'message'=>'Form changed or expired. Request a new code.']));
+    }
+    $verified = otp_verify($email, $purpose, $code);
+    if (!$verified['ok']) {
+        http_response_code(isset($verified['retry_seconds']) ? 429 : 422);
+        if (isset($verified['retry_seconds'])) header('Retry-After: ' . $verified['retry_seconds']);
+        exit(json_encode($verified));
+    }
+    unset($_SESSION['enquiry_digest']);
+    rate('enquiry_submit', 10, 5, 10);
 }
 
 store(function (&$dataRef) use ($key, $row) {

@@ -175,29 +175,6 @@ class BrevoMailer
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
 
-        // Retry without strict CA verification only if host lacks CA bundle (common on Windows local/shared hosts)
-        if ($response === false && $curlErr !== '' && stripos($curlErr, 'SSL') !== false) {
-            $ch2 = curl_init('https://api.brevo.com/v3/smtp/email');
-            curl_setopt_array($ch2, [
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_POST => true,
-                CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE),
-                CURLOPT_HTTPHEADER => [
-                    'accept: application/json',
-                    'api-key: ' . $cfg['api_key'],
-                    'content-type: application/json',
-                ],
-                CURLOPT_CONNECTTIMEOUT => 5,
-                CURLOPT_TIMEOUT => 10,
-                CURLOPT_SSL_VERIFYPEER => false,
-                CURLOPT_SSL_VERIFYHOST => false,
-            ]);
-            $response = curl_exec($ch2);
-            $curlErr = curl_error($ch2);
-            $code = (int)curl_getinfo($ch2, CURLINFO_HTTP_CODE);
-            curl_close($ch2);
-        }
-
         if ($code >= 200 && $code < 300) {
             return true;
         }
@@ -248,8 +225,6 @@ class BrevoMailer
                     ],
                     CURLOPT_CONNECTTIMEOUT => 4,
                     CURLOPT_TIMEOUT => 8,
-                    CURLOPT_SSL_VERIFYPEER => false,
-                    CURLOPT_SSL_VERIFYHOST => false,
                 ]);
                 curl_multi_add_handle($mh, $ch);
                 $handles[] = $ch;

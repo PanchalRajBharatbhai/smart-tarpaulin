@@ -2,6 +2,7 @@
 require_once '../config/bootstrap.php';
 require_once ROOT . '/config/mailer.php';
 admin_only();
+define('SMART_DASHBOARD', true);
 $adminUser = current_admin();
 
 $tabs = ['dashboard', 'products', 'gallery', 'enquiries', 'reviews', 'analytics', 'settings'];
@@ -208,7 +209,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $id = val('id');
 
     if ($action === 'logout') {
-        unset($_SESSION['admin'], $_SESSION['admin_last_active']);
+        $_SESSION = [];
         session_regenerate_id(true);
         redirect('login.php');
     }
@@ -415,20 +416,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 $_SESSION['pending_admin_email'] = $newEmail;
                 $_SESSION['flash'] = 'A 6-digit verification OTP has been sent to ' . $newEmail . '. Enter it below to confirm your email change.';
             } else {
-                $oldEmail = (string)$adminUser['email'];
-                $adminId = $adminUser['id'];
-                store(function (&$d) use ($adminId, $newEmail) {
-                    foreach ($d['admins'] as &$a) {
-                        if ($a['id'] === $adminId) {
-                            $a['email'] = $newEmail;
-                            return;
-                        }
-                    }
-                }, true);
-                unset($_SESSION['pending_admin_email']);
-                session_regenerate_id(true);
-                $_SESSION['csrf'] = bin2hex(random_bytes(32));
-                $_SESSION['flash'] = 'Admin login email updated to ' . $newEmail . '. (Tip: configure Brevo below to enable 6-digit OTP verification for future email changes.)';
+                throw new RuntimeException('Configure email delivery before changing your login email.');
             }
         } elseif ($action === 'confirm_email_change') {
             $pendingEmail = (string)($_SESSION['pending_admin_email'] ?? '');
@@ -457,6 +445,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             }, true);
             unset($_SESSION['pending_admin_email']);
             session_regenerate_id(true);
+            $_SESSION['admin_version'] = admin_version(array_column(data()['admins'], null, 'id')[$adminId]);
             $_SESSION['csrf'] = bin2hex(random_bytes(32));
             BrevoMailer::sendSecurityNotice(
                 $oldEmail,
@@ -477,8 +466,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             if (!password_verify($currentPassword, (string)$adminUser['password'])) {
                 throw new RuntimeException('Current password is incorrect.');
             }
-            if (strlen($newPassword) < 12 || strlen($newPassword) > 128) {
-                throw new RuntimeException('New password must be between 12 and 128 characters.');
+            if (strlen($newPassword) < 12 || strlen($newPassword) > 72) {
+                throw new RuntimeException('New password must be between 12 and 72 bytes.');
             }
             if (!hash_equals($newPassword, $confirmPassword)) {
                 throw new RuntimeException('New password and confirmation do not match.');
@@ -494,6 +483,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             }, true);
             rate_limit_reset('admin_login', (string)$adminUser['email']);
             session_regenerate_id(true);
+            $_SESSION['admin_version'] = admin_version(array_column(data()['admins'], null, 'id')[$adminId]);
             $_SESSION['csrf'] = bin2hex(random_bytes(32));
             BrevoMailer::sendSecurityNotice(
                 (string)$adminUser['email'],
@@ -642,7 +632,6 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
     <link rel="stylesheet" href="../<?= e(asset_v('assets/css/site.css')) ?>">
 </head>
 <body class="admin-body" data-admin-tab="<?= e($tab) ?>">
-<?php include __DIR__ . '/bg.php'; ?>
 <div class="admin-layout">
     <aside class="admin-side" id="adminSide">
         <div class="admin-side-top">
@@ -687,7 +676,9 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                 <h1><?= e($navLabels[$tab] ?? ucfirst($tab)) ?></h1>
             </div>
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-                <span class="badge pub" title="Auto-updates via AJAX">● Live AJAX Sync</span>
+                <?php if (in_array($tab, ['dashboard', 'enquiries', 'reviews', 'analytics'], true)): ?>
+                    <span class="badge pub" title="Refreshes every 8 seconds while idle">● Auto-refresh</span>
+                <?php endif; ?>
                 <a class="btn outline" href="../index.php" target="_blank">Open Website ↗</a>
             </div>
         </div>
@@ -1346,7 +1337,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                 <h2 style="font-size:22px;margin:4px 0 8px">Change Admin Login Email</h2>
                 <p style="color:var(--muted);font-size:14px;margin-bottom:18px">
                     Current Login ID: <strong style="color:var(--navy)"><?= e($adminUser['email'] ?? '') ?></strong>.
-                    <?= $brevoReady ? 'Changing your email sends a 6-digit verification OTP to your new email address.' : 'Verify your current password to update your login email.' ?>
+                    <?= $brevoReady ? 'Changing your email sends a 6-digit verification OTP to your new email address.' : 'Configure verified email delivery before changing your login email.' ?>
                 </p>
 
                 <?php if ($pendingEmail !== ''): ?>
@@ -1394,7 +1385,7 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
             <div class="admin-panel">
                 <small>PASSWORD SECURITY</small>
                 <h2 style="font-size:22px;margin:4px 0 8px">Change Admin Password</h2>
-                <p style="color:var(--muted);font-size:14px;margin-bottom:18px">Choose a strong password between 12 and 128 characters. Updating your password resets any active login lockouts.</p>
+                <p style="color:var(--muted);font-size:14px;margin-bottom:18px">Choose a strong password between 12 and 72 bytes. Updating your password resets any active login lockouts.</p>
                 <form method="post" class="admin-form-grid">
                     <?php token(); ?>
                     <input type="hidden" name="action" value="change_password">
@@ -1406,13 +1397,13 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
                     </label>
                     <label>New Password (12–128 chars) *
                         <div class="pw-field">
-                            <input type="password" name="new_password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="Minimum 12 characters">
+                            <input type="password" name="new_password" required minlength="12" maxlength="72" autocomplete="new-password" placeholder="Minimum 12 characters">
                             <button type="button" class="pw-toggle" aria-label="Show password">Show</button>
                         </div>
                     </label>
                     <label>Confirm New Password *
                         <div class="pw-field">
-                            <input type="password" name="confirm_password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="Repeat new password">
+                            <input type="password" name="confirm_password" required minlength="12" maxlength="72" autocomplete="new-password" placeholder="Repeat new password">
                             <button type="button" class="pw-toggle" aria-label="Show password">Show</button>
                         </div>
                     </label>
@@ -1966,10 +1957,14 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
         window.location.href = res.url;
         return;
       }
+      if (!res.ok || !html.includes('id="adminMain"')) {
+        window.alert(res.status === 413 ? 'Upload too large for this server.' : 'Could not confirm the save. Reload and check your changes.');
+        return;
+      }
       swapFromHtml(html, res.url);
       mainEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch {
-      form.submit();
+      window.alert('Could not confirm the save. Reload and check your changes before retrying.');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -1980,12 +1975,13 @@ $uniqueVisitors = count(array_unique(array_column($d['visits'], 'visitor')));
   const tab = document.body.dataset.adminTab || 'dashboard';
   if (liveTabs.includes(tab)) {
     setInterval(async () => {
-      if (document.hidden) return;
+      if (document.hidden || document.querySelector('#adminNav.open, #adminMain form button:disabled')) return;
       const active = document.activeElement;
       if (active && mainEl.contains(active) && ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName)) return;
       try {
-        const res = await fetch(window.location.href, { headers: { 'X-Requested-With': 'fetch' } });
-        if (!res.ok || (res.redirected && res.url.includes('login.php'))) return;
+        const res = await fetch(window.location.href, { headers: { 'X-Requested-With': 'fetch', 'X-Admin-Poll': '1' } });
+        if (res.redirected && res.url.includes('login.php')) { window.location.replace(res.url); return; }
+        if (!res.ok) return;
         const html = await res.text();
         const doc = new DOMParser().parseFromString(html, 'text/html');
         const nextMain = doc.getElementById('adminMain');

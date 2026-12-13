@@ -1,76 +1,77 @@
 <?php
 require '../config/bootstrap.php';
+require_once ROOT . '/config/mailer.php';
 
-if (current_admin()) {
-    redirect('index.php');
-}
+if (current_admin()) redirect('index.php');
 
 $d = data();
-$needsSetup = empty($d['admins']);
+$setupBlocked = empty($d['admins']);
+if ($setupBlocked) http_response_code(503);
 $error = '';
-$notice = isset($_GET['reset']) ? 'Your password has been reset successfully. Please sign in with your new credentials.' : '';
-
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+$notice = isset($_GET['reset']) ? 'Your password has been reset. Sign in with your new password.' : '';
+$pending = $_SESSION['login_challenge'] ?? null;
+if ($pending && $pending['until'] <= time()) {
+    unset($_SESSION['login_challenge']);
+    $pending = null;
+}
+if (!$setupBlocked && $_SERVER['REQUEST_METHOD'] === 'POST') {
     check_csrf();
-
-    $email = safe_email((string)($_POST['email'] ?? ''), 160);
-    $password = mb_substr((string)($_POST['password'] ?? ''), 0, 128, 'UTF-8');
-
-    if ($needsSetup) {
-        rate('admin_setup', 2, 10, 15);
-        if ($email === '') {
-            $error = 'Please enter a valid email address.';
-        } elseif (strlen($password) < 12 || strlen($password) > 128) {
-            $error = 'Password must be between 12 and 128 characters.';
-        } else {
-            $newId = uid();
-            store(function (&$state) use ($newId, $email, $password) {
-                if (!empty($state['admins'])) {
-                    throw new RuntimeException('Admin already exists.');
-                }
-                $state['admins'][] = [
-                    'id' => $newId,
-                    'email' => $email,
-                    'password' => password_hash($password, PASSWORD_DEFAULT),
-                ];
-            }, true);
+    $action = val('action', 20);
+    if ($action === 'cancel') {
+        unset($_SESSION['login_challenge']);
+        redirect('login.php');
+    }
+    rate('admin_ip', 0, 30, 15);
+    if ($action === 'verify' && $pending) {
+        $admin = array_column($d['admins'], null, 'id')[$pending['id']] ?? null;
+        if (!$admin || !hash_equals($pending['version'], admin_version($admin))) {
+            unset($_SESSION['login_challenge']);
+            redirect('login.php');
+        }
+        $result = otp_verify($admin['email'], 'admin_login', val('otp', 12));
+        if ($result['ok']) {
             session_regenerate_id(true);
-            $_SESSION['admin'] = $newId;
-            $_SESSION['admin_last_active'] = time();
-            $_SESSION['csrf'] = bin2hex(random_bytes(32));
-            $_SESSION['flash'] = 'Admin account created. Welcome to SMART Admin.';
+            $_SESSION = [
+                'admin' => $admin['id'],
+                'admin_version' => admin_version($admin),
+                'admin_last_active' => time(),
+                'csrf' => bin2hex(random_bytes(32)),
+            ];
             redirect('index.php');
         }
-    } else {
-        $rl = rate_limit_check('admin_login', 5, 15, $email !== '' ? $email : 'anon', 1, false);
-        if (!$rl['allowed']) {
-            $error = $rl['message'];
-        } elseif ($email === '' || $password === '') {
-            $error = 'Please enter your email address and password.';
+        $error = $result['message'];
+        if (isset($result['retry_seconds'])) {
+            http_response_code(429);
+            header('Retry-After: ' . $result['retry_seconds']);
+        }
+    } elseif (!$pending) {
+        $email = safe_email((string)($_POST['email'] ?? ''), 160);
+        $password = (string)($_POST['password'] ?? '');
+        rate('admin_login', 1, 5, 15, $email);
+        rate('recipient:login', 0, 15, 15, $email);
+        $admin = null;
+        foreach ($d['admins'] as $candidate) {
+            if (strcasecmp($candidate['email'], $email) === 0) $admin = $candidate;
+        }
+        $valid = password_verify($password, ($admin ?? $d['admins'][0])['password']);
+        if (!$valid || !$admin) {
+            $error = 'Invalid email or password.';
         } else {
-            $matched = null;
-            foreach ($d['admins'] as $a) {
-                if (strtolower((string)$a['email']) === strtolower($email) && password_verify(substr($password, 0, 128), (string)$a['password'])) {
-                    $matched = $a;
-                    break;
-                }
-            }
-            if ($matched) {
-                rate_limit_reset('admin_login', $email);
-                session_regenerate_id(true);
-                $_SESSION['admin'] = $matched['id'];
-                $_SESSION['admin_last_active'] = time();
-                $_SESSION['csrf'] = bin2hex(random_bytes(32));
-                redirect('index.php');
-            }
-            $failCheck = rate_limit_check('admin_login', 5, 15, $email, 1, true);
-            if (!$failCheck['allowed']) {
-                $error = $failCheck['message'];
+            rate_limit_reset('admin_login', $email);
+            rate_limit_reset('recipient:login', $email);
+            session_regenerate_id(true);
+            $result = email_challenge($admin['email'], 'admin_login', $d);
+            if ($result['ok']) {
+                $pending = $_SESSION['login_challenge'] = [
+                    'id'=>$admin['id'], 'version'=>admin_version($admin), 'until'=>time()+600,
+                ];
+                $notice = $result['message'];
             } else {
-                $left = (int)$failCheck['remaining'];
-                $error = $left > 0
-                    ? "Invalid email or password. {$left} attempt(s) remaining before a 15-minute lockout."
-                    : 'Too many failed attempts. Please wait 15 minute(s) before trying again.';
+                $error = $result['message'];
+                if (isset($result['retry_seconds'])) {
+                    http_response_code(429);
+                    header('Retry-After: ' . $result['retry_seconds']);
+                }
             }
         }
     }
@@ -81,7 +82,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title><?= $needsSetup ? 'Initial Admin Setup' : 'Admin Sign In' ?> | SMART Tarpaulin</title>
+    <title>Admin Sign In | SMART Tarpaulin</title>
     <link rel="icon" type="image/webp" href="../assets/images/opt/logo.webp">
     <link rel="stylesheet" href="../<?= e(asset_v('assets/css/site.css')) ?>">
 </head>
@@ -90,10 +91,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     <?php include __DIR__ . '/bg.php'; ?>
     <div class="auth-card">
         <a class="brand-logo" href="../index.php" style="display:inline-block;margin-bottom:18px"><img src="../assets/images/opt/logo-landscape.webp" width="166" height="48" alt="SMART Tarpaulin"></a>
-        <?php if ($needsSetup): ?>
-            <small>FIRST-TIME SETUP</small>
-            <h1 style="font-size:28px;margin:6px 0 8px">Create Admin Account</h1>
-            <p style="color:var(--muted);font-size:14px;margin-bottom:18px">No admin account is configured yet. Create your initial administrator login (12–128 character password).</p>
+        <?php if ($setupBlocked): ?>
+            <h1>Admin setup pending</h1>
+            <p>The site owner must complete setup on the hosting server before sign-in is available.</p>
+        <?php else: ?>
+        <?php if ($pending): ?>
+            <small>SECURE SIGN-IN</small>
+            <h1>Verify your email</h1>
         <?php else: ?>
             <small>WELCOME BACK</small>
             <h1 style="font-size:28px;margin:6px 0 8px">Sign in to Admin</h1>
@@ -109,22 +113,30 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
         <form method="post">
             <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+            <?php if ($pending): ?>
+                <label>Email verification code
+                    <input class="otp-input" type="text" name="otp" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" inputmode="numeric" required autofocus>
+                </label>
+                <button class="btn btn-full" name="action" value="verify">Verify and sign in</button>
+                <button class="btn outline btn-full" name="action" value="cancel" formnovalidate>Start over</button>
+            <?php else: ?>
             <label style="font-size:13px;font-weight:600">Email Address
                 <input type="email" name="email" required maxlength="160" autocomplete="email" inputmode="email" placeholder="admin@mamtatarpaulin.com" value="<?= e($_POST['email'] ?? '') ?>">
             </label>
             <label style="font-size:13px;font-weight:600">Password
                 <div class="pw-field">
-                    <input type="password" name="password" required minlength="<?= $needsSetup ? '12' : '1' ?>" maxlength="128" autocomplete="<?= $needsSetup ? 'new-password' : 'current-password' ?>" placeholder="<?= $needsSetup ? 'At least 12 characters' : 'Enter your password' ?>">
+                    <input type="password" name="password" required minlength="1" maxlength="128" autocomplete="current-password" placeholder="Enter your password">
                     <button type="button" class="pw-toggle" aria-label="Show password">Show</button>
                 </div>
             </label>
-            <?php if (!$needsSetup): ?>
+
                 <div style="display:flex;justify-content:flex-end;margin:4px 0 6px">
                     <a href="forgot.php" style="font-size:13px;font-weight:600">Forgot password?</a>
                 </div>
+            <button class="btn btn-full">Sign in with email code</button>
             <?php endif; ?>
-            <button class="btn" style="width:100%;margin-top:10px"><?= $needsSetup ? 'Create Account &amp; Enter Dashboard →' : 'Sign In →' ?></button>
         </form>
+        <?php endif; ?>
 
         <p style="margin:20px 0 0;text-align:center;font-size:14px">
             <a href="../index.php">← Back to public website</a>

@@ -161,7 +161,7 @@ function mail_tpl_otp(string $title, string $badge, string $intro, string $otp, 
   <div style="font-size:32px;font-weight:800;letter-spacing:8px;color:#0f2942;font-family:'Courier New',monospace;">{$code}</div>
   <div style="font-size:12.5px;color:#64748b;margin-top:8px;">Valid for {$exp} minutes &middot; Do not share this code</div>
 </div>
-<p style="margin:0;font-size:13px;color:#64748b;">If you did not initiate this request, you can safely ignore this email and review your admin password.</p>
+<p style="margin:0;font-size:13px;color:#64748b;">If you did not initiate this request, ignore this email and do not share the code with anyone.</p>
 HTML;
 
     return mail_layout($title, $badge, $title, 'SMART Tarpaulin Admin Security', $body, $accent);

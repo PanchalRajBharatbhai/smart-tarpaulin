@@ -1,15 +1,44 @@
-# SMART Tarpaulin — PHP website v1
+# SMART Tarpaulin hosting guide
 
-Requires PHP 8.2+; no Node server. Local preview uses locked JSON storage. Optional MySQL uses a single transactional app_state table, not a normalized schema. MySQL needs PDO MySQL and table creation permissions.
+## Requirements
 
-## Run locally
-1. Extract the ZIP and open the smart-tarpaulin directory in a terminal.
-2. Run `php setup.php admin@example.com 'YOUR-STRONG-PASSWORD'` (minimum 12 characters; choose your own).
-3. Run `php -S localhost:8000 router.php` from this directory.
-4. Open http://localhost:8000 and http://localhost:8000/admin/login.php.
+Run on a PHP 8.2+ host with MySQL 8, InnoDB, utf8mb4, PHP sessions, PDO MySQL, mbstring, ctype, fileinfo, cURL, current CA certificates and GD with WebP support. Use a supported, patched release. Keep PHP sessions and uploads persistent. Static hosting cannot run this app. The project has no frontend build step.
 
-## Hosting
-Use Apache with .htaccess enabled; upload all files including hidden .htaccess files. Copy config/local.example.php to config/local.php, set MySQL credentials, then run setup.php through hosting SSH. Do not publish setup credentials. Ensure storage and uploads are writable by PHP, and verify private directories are inaccessible over HTTP. Use HTTPS. For AI, configure an API key and model in local.php and enable PHP cURL. Without a key, the assistant uses FAQ fallback.
+Admin sign-in, contact and quote submissions require working transactional email. Verify a sender in Brevo and allow outbound HTTPS to api.brevo.com. The FAQ assistant works without an AI key. Email service availability, DNS, HTTPS and host-specific settings must be checked on the target host.
 
-## Scope and limitations
-Five public pages, product details, slider, gallery/lightbox, product CRUD and upload, enquiry persistence, review moderation, settings, basic session-based analytics, optional AI endpoint. Email delivery, multi-product basket, gallery CRUD, SEO sitemap, and normalized database are not implemented in v1. No live AI or MySQL verification in this environment. One sourced product is published; other entries are drafts awaiting approval. All images are illustrative AI-generated assets, not verified company photos. Wordmark is temporary. Confirm business contact and product details before publishing. Analytics retains the last 20,000 page views and is not a precise unique-person count. Add a privacy policy and production anti-spam controls before launch.
+## Fresh installation or upgrade
+
+1. Keep the site private until setup is complete. Before upgrading, back up the database, storage/, config/local.php and uploads/. Stop writes during migration. Do not deploy development data or overwrite an existing config/local.php.
+2. Extract the ZIP into the document root including all hidden .htaccess files. Use Apache 2.4 with mod_rewrite and AllowOverride All for the site directory. On Nginx or other servers, explicitly deny config/, storage/, database/, dotfiles, setup.php and router.php. Disable script execution in uploads/. Map /sitemap.xml to /sitemap.php and /llms.txt to /llms.php. Serve over HTTPS and configure the web server to set HTTPS and REMOTE_ADDR correctly behind trusted proxies. Do not accept client-supplied forwarding headers directly.
+3. Allow the PHP worker to write storage/, uploads/ and its session directory. Do not use world-writable permissions. Allow 5 MB per image. Set server request, post_max_size and memory limits to suit upload batches of up to 12 images.
+4. Create a dedicated MySQL database and user. Grant SELECT, INSERT, UPDATE, DELETE and CREATE in this database for installation. Copy config/local.example.php to config/local.php if it does not exist. Set dsn, db_user and db_password with your hosting provider's values. Use a local database or a secure private connection. Keep credentials out of Git. Set brevo_api_key and brevo_from_email here or supply BREVO_API_KEY and BREVO_FROM_EMAIL to PHP. Set admin_notify_email for enquiry notifications. Existing values saved in admin settings take precedence.
+5. Run the following from the project directory using the hosting terminal, SSH or a private CLI job. Use the PHP version configured for this domain. If necessary, ask the host to run the CLI setup. Never expose a browser installer.
+
+```bash
+php setup.php --install
+```
+
+This command applies database/database.sql and initializes MySQL once. It prefers the existing app_state row, then storage/state.json, then storage/seed.json. An existing MySQL installation with smart_meta.initialized set is preserved. Old sources are retained for rollback and no longer receive writes. Confirm imported counts before removing old data from the server. Existing OTPs and sessions must be renewed. Upload binaries remain in uploads/ and MySQL holds their paths. Application data uses separate smart_* tables, including JSON details per catalogue, gallery, enquiry and review record. The SQL file alone does not seed the site.
+
+6. For a new site, create the first administrator from a private Bash terminal. Use the owner's working inbox and a unique 12–72 byte password. Skip this if the existing admin was imported.
+
+```bash
+read -r -p 'Administrator email ' admin_email
+read -rs -p 'Administrator password ' admin_password
+echo
+printf '%s\n' "$admin_password" | php setup.php "$admin_email" --stdin
+unset admin_password admin_email
+```
+
+The owner can use `php setup.php --reset "$admin_email" --stdin` in the same pipeline for recovery of the primary account. Keep terminal access private. After setup, runtime needs only SELECT, INSERT, UPDATE and DELETE. Restore CREATE permission for future installer runs.
+
+## Launch checks
+
+- Check /api/health.php for MySQL connected, writable directories, email_configured and admin_configured. The email flag checks configuration only. Test actual delivery to an inbox. Check /admin/login.php with a password and code, password reset, a quote, a contact enquiry, status update, CSV export, an uploaded image and review moderation.
+- Check that /config/local.php, /storage/state.json, /storage/seed.json, /database/database.sql and /setup.php return 403 or 404. Stop rollout if any private path is readable. Check /sitemap.xml, /llms.txt and public product search.
+- Codes expire after 10 minutes. Resend cooldown is 45 seconds with three sends per recipient and purpose in 15 minutes for login, password reset and enquiries. Verification is limited to five attempts per IP, recipient and purpose in 15 minutes. Password attempts are limited per IP and address, with additional IP-wide and account-wide caps. Verified enquiries have a 10-second cooldown and a five-per-10-minute IP limit. Configure the proxy correctly to avoid treating all visitors as one IP.
+- Confirm products, contact details, business hours, GSTIN, prices, image rights, maps and privacy disclosures. Seed images are illustrative. Test backup restoration before production use.
+
+## Development
+
+With the same prerequisites and private config in place, run `php -S 127.0.0.1:3000 router.php` from the repository. Use the built-in server only for development. In the current Cloud workspace use /workspace/.smart-db/php for PHP. If the isolated local MySQL process is stopped, start /workspace/.smart-db/start in a separate terminal first. Cloud preview requires port 3000 under HTTP Previews and binding to 0.0.0.0. Credentials and MySQL data are intentionally excluded from the deployment ZIP.

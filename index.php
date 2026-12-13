@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/config/bootstrap.php';
 require __DIR__ . '/config/seo.php';
+require_once ROOT . '/config/mailer.php';
 
 $page = $_GET['page'] ?? 'home';
 if (!in_array($page, ['home', 'about', 'products', 'gallery', 'contact', 'product'], true)) {
@@ -11,11 +12,39 @@ $d = data();
 $s = $d['settings'];
 $allProducts = published($d);
 $p = product($_GET['id'] ?? '', $d);
+if ($page === 'product' && !$p) {
+    http_response_code(404);
+}
 track($page);
 
 $title = $page === 'product' && $p ? $p['name'] : ucfirst($page);
 $approvedReviews = array_values(array_filter($d['reviews'], fn($r) => !empty($r['approved'])));
 $seo = seo_meta($page, $p, $allProducts, $s, $approvedReviews);
+
+function enquiry_notice(array $data): void
+{
+    if (!BrevoMailer::isConfigured($data)) {
+        $phone = $data['settings']['phone'] ?? '';
+        ?>
+        <p class="admin-alert" role="status">Online verification is temporarily unavailable.
+            <?php if ($phone): ?><a href="tel:<?= e($phone) ?>">Call <?= e($phone) ?> for a quote</a>.<?php endif; ?>
+        </p>
+        <?php
+    }
+}
+
+function enquiry_verification(): void
+{
+    ?>
+    <div class="email-check" hidden>
+        <label>Check your email for a six-digit code
+            <input class="otp-input" name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" disabled>
+        </label>
+        <button type="button" class="resend-code">Request a new code</button>
+    </div>
+    <button type="submit" class="btn btn-full">Send verification code</button>
+    <?php
+}
 
 function product_cards(array $items): void
 {
@@ -147,35 +176,10 @@ function product_thumbs(array $item): array
     <meta name="twitter:image" content="<?= e($seo['og_image']) ?>">
     <link rel="icon" type="image/webp" href="assets/images/opt/logo.webp">
     <script type="application/ld+json"><?= json_encode($seo['schema'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?></script>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preload" as="font" type="font/woff2" href="assets/fonts/manrope-latin.woff2" crossorigin>
     <link rel="stylesheet" href="<?= e(asset_v('assets/css/site.css')) ?>">
 </head>
 <body data-page="<?= e($page) ?>">
-<div id="pageLoader" class="page-loader active" role="status" aria-label="Loading SMART Tarpaulin">
-    <div class="loader-box">
-        <picture>
-            <source srcset="assets/images/opt/loader-logo.webp" type="image/webp">
-            <img class="loader-logo" decoding="async" fetchpriority="high" width="150" height="146" src="assets/images/opt/loader-logo.png" alt="SMART Tarpaulin">
-        </picture>
-        <div class="loader-bar"><span></span></div>
-    </div>
-</div>
-<script>
-(function(){
-  var l = document.getElementById('pageLoader');
-  var isHome = document.body.getAttribute('data-page') === 'home';
-  var firstVisit = false;
-  try {
-    firstVisit = !sessionStorage.getItem('smart_seen');
-    sessionStorage.setItem('smart_seen', '1');
-  } catch (e) {}
-  if (!isHome && !firstVisit && l) {
-    l.classList.remove('active');
-    l.setAttribute('hidden', '');
-  }
-})();
-</script>
 <header id="siteHeader">
     <div class="wrap nav">
         <a class="brand-logo" href="index.php">
@@ -201,7 +205,7 @@ function product_thumbs(array $item): array
             <button type="button" id="searchToggleBtn" class="search-toggle-btn" aria-label="Search products" aria-expanded="false">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
             </button>
-            <button class="btn quote">Request a quote ↗</button>
+            <button class="btn quote">Get a quote <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 16 16 4M4 4h12v12"/></svg></button>
             <button id="menu" aria-label="Toggle navigation" aria-expanded="false">☰</button>
         </div>
     </div>
@@ -209,27 +213,39 @@ function product_thumbs(array $item): array
 
 <?php if ($page === 'home'): ?>
     <section class="hero" id="hero">
-        <div class="hero-bg" id="heroBg">
-            <video id="heroVideo"
-                   class="hero-video"
-                   autoplay
-                   muted
-                   loop
-                   playsinline
-                   preload="none"
+        <div class="hero-bg" aria-hidden="true">
+            <video id="heroVideo" muted loop playsinline preload="none"
                    poster="assets/images/opt/hero-poster.webp"
-                   data-src-desktop="assets/images/opt/hero-mix.mp4"
-                   data-src-mobile="assets/images/opt/hero-mix-mobile.mp4"
-                   aria-hidden="true"></video>
+                   data-mobile="assets/images/opt/hero-mix-mobile.mp4"
+                   data-desktop="assets/images/opt/hero-mix.mp4"></video>
         </div>
         <div class="wrap">
             <div class="hero-copy">
-                <span class="hero-eyebrow"><i aria-hidden="true"></i>SMART TARPAULIN · MAMTA TARPAULIN</span>
-                <h1 id="headline">Protection built<br>for the real world.</h1>
-                <p id="heroText">Versatile tarpaulin solutions for transport, agriculture and industrial applications.</p>
+                <span class="hero-eyebrow"><i aria-hidden="true"></i>Tarpaulin specialists since 2010</span>
+                <h1>Built to protect.<br>Made to last<span>.</span></h1>
+                <p>Heavy-duty tarpaulins for transport, agriculture and industry. Available in custom sizes and bulk quantities.</p>
+                <div class="hero-actions">
+                    <a class="btn" href="?page=products">Explore products
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7"/></svg>
+                    </a>
+                    <button type="button" id="watchFilm" data-dialog="film">
+                        <svg width="30" height="30" viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx="16" cy="16" r="15" stroke="currentColor"/><path d="M13 10v12l9-6z" fill="currentColor"/></svg>
+                        Watch video
+                    </button>
+                </div>
             </div>
+            <button type="button" id="heroToggle" aria-label="Play background video" aria-controls="heroVideo" hidden>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path class="play-icon" d="M7 4v16l13-8z"/>
+                    <path class="pause-icon" d="M6 4h4v16H6zm8 0h4v16h-4z"/>
+                </svg>
+            </button>
         </div>
     </section>
+    <dialog id="film" aria-label="Tarpaulins in use">
+        <button type="button" class="close" aria-label="Close video">×</button>
+        <video controls playsinline preload="none" poster="assets/images/opt/hero-poster.webp"></video>
+    </dialog>
 
     <div class="trust-bar">
         <div class="wrap stats">
@@ -237,19 +253,19 @@ function product_thumbs(array $item): array
                 <div class="stat-icon" aria-hidden="true">
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3 7h7l-5.5 4.5L18.5 21 12 16.8 5.5 21l2-7.5L2 9h7z"/></svg>
                 </div>
-                <div><b>Since 2010</b><span>Established in Ahmedabad</span></div>
+                <div><b>Since 2010</b><span>Based in Ahmedabad</span></div>
             </div>
             <div class="stat-item anim">
                 <div class="stat-icon" aria-hidden="true">
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                 </div>
-                <div><b>70–450 GSM</b><span>Waterproof range listed</span></div>
+                <div><b>70–450 GSM</b><span>Waterproof range</span></div>
             </div>
             <div class="stat-item anim">
                 <div class="stat-icon" aria-hidden="true">
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/></svg>
                 </div>
-                <div><b>Custom B2B</b><span>Bulk &amp; size enquiries</span></div>
+                <div><b>Custom sizes</b><span>Bulk orders welcome</span></div>
             </div>
             <div class="stat-item anim">
                 <div class="stat-icon" aria-hidden="true">
@@ -264,17 +280,18 @@ function product_thumbs(array $item): array
     $ponchoProd = product('7', $d);
     $ponchoColors = parse_product_colors($ponchoProd['colors'] ?? '', 'Rainwear');
     ?>
+    <?php if ($ponchoProd): ?>
     <section class="poncho-banner">
         <div class="poncho-media anim">
-            <a class="poncho-media-link" href="?page=product&id=7" aria-label="View SMART Rain Poncho details">
-                <img loading="lazy" decoding="async" width="1600" height="900" src="<?= e(img('rain-poncho.webp')) ?>" alt="SMART Rain Poncho — Rain Ready, All Day">
+            <a class="poncho-media-link" href="?page=product&id=7" aria-label="View <?= e($ponchoProd['name']) ?> details">
+                <img loading="lazy" decoding="async" width="1600" height="900" src="<?= e(img($ponchoProd['image'])) ?>" alt="<?= e($ponchoProd['name']) ?>">
             </a>
             <span class="poncho-blur-edge" aria-hidden="true"></span>
         </div>
         <div class="wrap poncho-content">
             <div class="poncho-info anim">
                 <small>NEW LAUNCH · RAIN READY, ALL DAY</small>
-                <h2>SMART Rain Poncho</h2>
+                <h2><?= e($ponchoProd['name']) ?></h2>
                 <p class="poncho-lead"><?= e($ponchoProd['description'] ?? '100% waterproof, lightweight and comfortable hooded rain poncho packed in a compact pouch that is easy to wear and carry.') ?></p>
                 <div class="poncho-features">
                     <div class="poncho-feat"><b>100% Waterproof</b><span>Full rain protection with hood</span></div>
@@ -290,11 +307,13 @@ function product_thumbs(array $item): array
                 </div>
                 <div class="poncho-actions">
                     <a class="btn" href="?page=product&id=7">View Product Details →</a>
-                    <button type="button" class="btn outline quote" data-product="SMART Rain Poncho" data-product-id="7">Order / Bulk Quote</button>
+                    <button type="button" class="btn outline quote" data-product="<?= e($ponchoProd['name']) ?>" data-product-id="7">Order / Bulk Quote</button>
                 </div>
             </div>
         </div>
     </section>
+
+    <?php endif; ?>
 
     <section class="wrap">
         <div class="sec-head anim">
@@ -574,10 +593,16 @@ function product_thumbs(array $item): array
                     <option value="az">Name: A to Z</option>
                     <option value="za">Name: Z to A</option>
                 </select>
-                <span class="count-label" id="prodCount"><?= count($allProducts) ?> of <?= count($allProducts) ?> products</span>
+                <span class="count-label" id="prodCount" role="status"><?= count($allProducts) ?> of <?= count($allProducts) ?> products</span>
             </div>
         </div>
 
+        <div id="emptyCatalogue" class="card pad" hidden>
+            <h3>No products found</h3>
+            <p>Try a different search or ask us about a custom size.</p>
+            <a href="?page=products" class="btn outline">Clear filters</a>
+            <button class="btn quote" type="button">Get a quote</button>
+        </div>
         <div class="grid" id="catalogue"><?php product_cards($allProducts); ?></div>
     </section>
 
@@ -591,7 +616,7 @@ function product_thumbs(array $item): array
     </div>
 
 <?php elseif ($page === 'product'): ?>
-    <?php if (!$p): http_response_code(404); ?>
+    <?php if (!$p): ?>
         <section class="wrap">
             <h1>Product not found</h1>
             <p><a class="btn" href="?page=products">Return to catalogue →</a></p>
@@ -790,6 +815,7 @@ function product_thumbs(array $item): array
             <form class="ajax" action="api/submit.php" method="post">
                 <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
                 <input type="hidden" name="type" value="enquiry">
+                <?php enquiry_notice($d); ?>
                 <input class="hp-field" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
                 <div class="form-grid">
                     <div class="field">
@@ -806,7 +832,7 @@ function product_thumbs(array $item): array
                     </div>
                     <div class="field">
                         <label for="cPhone">Phone Number <span class="req-mark">*</span></label>
-                        <input id="cPhone" name="phone" type="tel" required minlength="7" maxlength="20" pattern="[\d\s+\-().]{7,20}" title="Enter a valid 7 to 15 digit phone number" autocomplete="tel" inputmode="tel" placeholder="+91 98765 43210">
+                        <input id="cPhone" name="phone" type="tel" required minlength="7" maxlength="20" pattern="[\d\s+\-\(\).]{7,20}" title="Enter a valid 7 to 15 digit phone number" autocomplete="tel" inputmode="tel" placeholder="+91 98765 43210">
                     </div>
                     <div class="loc-grid">
                         <div class="field">
@@ -846,7 +872,7 @@ function product_thumbs(array $item): array
                         <textarea id="cMsg" name="message" required minlength="5" maxlength="2000" placeholder="Share required dimensions, GSM grade, color preference or delivery city..."></textarea>
                     </div>
                 </div>
-                <button type="submit" class="btn btn-full">Submit enquiry →</button>
+                <?php enquiry_verification(); ?>
                 <p class="result" role="status"></p>
             </form>
         </div>
@@ -992,6 +1018,7 @@ function product_thumbs(array $item): array
     <form class="ajax" action="api/submit.php" method="post">
         <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
         <input type="hidden" name="type" value="enquiry">
+                <?php enquiry_notice($d); ?>
         <input type="hidden" name="product_id" value="">
         <input class="hp-field" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
         <div class="form-grid">
@@ -1009,7 +1036,7 @@ function product_thumbs(array $item): array
             </div>
             <div class="field">
                 <label for="mPhone">Phone Number <span class="req-mark">*</span></label>
-                <input id="mPhone" name="phone" type="tel" required minlength="7" maxlength="20" pattern="[\d\s+\-().]{7,20}" title="Enter a valid 7 to 15 digit phone number" autocomplete="tel" inputmode="tel" placeholder="+91 98765 43210">
+                <input id="mPhone" name="phone" type="tel" required minlength="7" maxlength="20" pattern="[\d\s+\-\(\).]{7,20}" title="Enter a valid 7 to 15 digit phone number" autocomplete="tel" inputmode="tel" placeholder="+91 98765 43210">
             </div>
             <div class="loc-grid">
                 <div class="field">
@@ -1049,7 +1076,7 @@ function product_thumbs(array $item): array
                 <textarea id="mMsg" name="message" required minlength="5" maxlength="2000" placeholder="Mention dimensions, GSM grade, color preference or delivery location..."></textarea>
             </div>
         </div>
-        <button type="submit" class="btn btn-full">Submit enquiry →</button>
+        <?php enquiry_verification(); ?>
         <p class="result" role="status"></p>
     </form>
 </dialog>

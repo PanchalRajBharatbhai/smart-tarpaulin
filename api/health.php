@@ -1,5 +1,6 @@
 <?php
 require '../config/bootstrap.php';
+require_once ROOT . '/config/mailer.php';
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 
@@ -14,12 +15,14 @@ try {
     $stateOk = false;
 }
 
-$healthy = $storageWritable && $stateOk;
+$healthy = $storageWritable && $uploadsWritable && $stateOk;
 http_response_code($healthy ? 200 : 503);
 
 echo json_encode([
     'ok' => $healthy,
-    'php' => PHP_VERSION,
+    'mysql' => $stateOk ? 'connected' : 'unavailable',
+    'email_configured' => $stateOk && BrevoMailer::isConfigured($d),
+    'admin_configured' => $stateOk && !empty($d['admins']),
     'storage' => $storageWritable ? 'writable' : 'readonly',
     'uploads' => $uploadsWritable ? 'writable' : 'readonly',
     'data' => $stateOk ? 'ok' : 'error',

@@ -1,7 +1,7 @@
 <?php
 return [
-    // Optional MySQL (leave dsn empty to use locked JSON storage)
-    'dsn' => '',
+    // Required MySQL connection for both CLI and web PHP
+    'dsn' => 'mysql:host=localhost;dbname=smart_tarpaulin;charset=utf8mb4',
     'db_user' => 'YOUR_DB_USER',
     'db_password' => 'YOUR_DB_PASSWORD',
 

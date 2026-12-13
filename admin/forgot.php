@@ -27,51 +27,30 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             ? $pendingEmail
             : safe_email((string)($_POST['email'] ?? ''), 160);
 
+        rate('forgot_requests', 1, 8, 15);
         if ($emailInput === '') {
-            $error = 'Please enter a valid administrator email address.';
+            $error = 'Please enter a valid email address.';
         } elseif (!$brevoReady) {
-            $error = 'Transactional email (Brevo) is not configured yet. Configure Brevo in Admin Settings, or reset via server CLI: php setup.php --reset your@email.com "NewStrongPassword12"';
+            $error = 'Email delivery is unavailable. Contact the site owner.';
         } else {
-            $matchedAdmin = null;
-            foreach ($d['admins'] as $adm) {
-                if (strtolower((string)$adm['email']) === strtolower($emailInput)) {
-                    $matchedAdmin = $adm;
-                    break;
-                }
-            }
-
-            if (!$matchedAdmin) {
-                // Still consume rate-limit slot to prevent email enumeration abuse
-                $rl = rate_limit_check('otp_send_forgot_password', 3, 15, $emailInput, 45, true);
-                if (!$rl['allowed']) {
-                    $error = $rl['message'];
-                } else {
-                    $_SESSION['forgot_step'] = 'verify';
-                    $_SESSION['forgot_email'] = $emailInput;
-                    $step = 'verify';
-                    $pendingEmail = $emailInput;
-                    $notice = 'If an administrator account matches that email, a 6-digit verification code has been sent (valid for 10 minutes).';
-                }
+            // Keep the response and request budget identical for unknown addresses.
+            $issued = otp_issue($emailInput, 'forgot_password');
+            if (!$issued['ok']) {
+                http_response_code(429);
+                header('Retry-After: ' . $issued['retry_seconds']);
+                $error = $issued['message'];
             } else {
-                $issued = otp_issue($matchedAdmin['email'], 'forgot_password', 10, 3, 15);
-                if (!$issued['ok']) {
-                    $error = $issued['message'];
-                } else {
-                    $sent = BrevoMailer::sendForgotPasswordOtp($matchedAdmin['email'], (string)$issued['otp'], $d);
-                    if (!$sent) {
-                        $error = 'Unable to send OTP via Brevo right now. Please verify your Brevo sender & API key or try again shortly.';
-                    } else {
-                        $_SESSION['forgot_step'] = 'verify';
-                        $_SESSION['forgot_email'] = $matchedAdmin['email'];
-                        $step = 'verify';
-                        $pendingEmail = $matchedAdmin['email'];
-                        $notice = 'A 6-digit verification code has been sent to ' . $matchedAdmin['email'] . ' (valid for 10 minutes).';
-                    }
+                $registered = in_array($emailInput, array_map('strtolower', array_column($d['admins'], 'email')), true);
+                if (!$registered || !BrevoMailer::sendForgotPasswordOtp($emailInput, $issued['otp'], $d)) {
+                    otp_discard($emailInput, 'forgot_password');
                 }
+                $step = $_SESSION['forgot_step'] = 'verify';
+                $pendingEmail = $_SESSION['forgot_email'] = $emailInput;
+                $notice = 'If the account is registered, check your inbox for a six-digit code valid for 10 minutes.';
             }
         }
     } elseif ($action === 'reset_password') {
-        $emailInput = $pendingEmail !== '' ? $pendingEmail : safe_email((string)($_POST['email'] ?? ''), 160);
+        $emailInput = $pendingEmail;
         $otp = preg_replace('/\D+/', '', val('otp', 10));
         $newPassword = (string)($_POST['password'] ?? '');
         $confirmPassword = (string)($_POST['password_confirm'] ?? '');
@@ -82,8 +61,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         } elseif (strlen($otp) !== 6) {
             $error = 'Please enter the 6-digit verification code.';
             $step = 'verify';
-        } elseif (strlen($newPassword) < 12 || strlen($newPassword) > 128) {
-            $error = 'New password must be between 12 and 128 characters.';
+        } elseif (strlen($newPassword) < 12 || strlen($newPassword) > 72) {
+            $error = 'New password must be between 12 and 72 bytes.';
             $step = 'verify';
         } elseif (!hash_equals($newPassword, $confirmPassword)) {
             $error = 'Password and confirmation do not match.';
@@ -110,7 +89,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     unset($_SESSION['forgot_step'], $_SESSION['forgot_email']);
                 } else {
                     rate_limit_reset('admin_login', $emailInput);
-                    rate_limit_reset('otp_send_forgot_password', $emailInput);
+                    rate_limit_reset('recipient:login', $emailInput);
+                    session_regenerate_id(true);
+                    $_SESSION = [];
                     unset($_SESSION['forgot_step'], $_SESSION['forgot_email']);
                     BrevoMailer::sendSecurityNotice(
                         $emailInput,
@@ -149,8 +130,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 
         <?php if (!$brevoReady && $step === 'request'): ?>
             <div class="admin-alert err" style="font-size:13px">
-                <strong>Brevo Email Not Configured:</strong> OTP email delivery requires a Brevo API key &amp; sender email in Admin Settings. If locked out locally, run:<br>
-                <code style="display:inline-block;margin-top:6px;word-break:break-all">php setup.php --reset admin@example.com "NewStrongPass12+"</code>
+                Email verification is unavailable. Contact the site owner.
             </div>
         <?php endif; ?>
 
@@ -175,16 +155,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     <input class="otp-input" type="text" name="otp" required minlength="6" maxlength="6" pattern="\d{6}" inputmode="numeric" autocomplete="one-time-code" placeholder="000000">
                 </label>
 
-                <label style="font-size:13px;font-weight:600">New Password (12–128 characters)
+                <label style="font-size:13px;font-weight:600">New Password (12–72 bytes)
                     <div class="pw-field">
-                        <input type="password" name="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="At least 12 characters">
+                        <input type="password" name="password" required minlength="12" maxlength="72" autocomplete="new-password" placeholder="At least 12 characters">
                         <button type="button" class="pw-toggle" aria-label="Show password">Show</button>
                     </div>
                 </label>
 
                 <label style="font-size:13px;font-weight:600">Confirm New Password
                     <div class="pw-field">
-                        <input type="password" name="password_confirm" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="Repeat new password">
+                        <input type="password" name="password_confirm" required minlength="12" maxlength="72" autocomplete="new-password" placeholder="Repeat new password">
                         <button type="button" class="pw-toggle" aria-label="Show password">Show</button>
                     </div>
                 </label>

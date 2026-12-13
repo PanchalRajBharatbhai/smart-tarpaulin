@@ -5,6 +5,16 @@ $cfg = is_file(__DIR__ . '/local.php') ? require __DIR__ . '/local.php' : [];
 
 if (PHP_SAPI !== 'cli') {
     ini_set('display_errors', '0');
+    set_exception_handler(function (Throwable $error) {
+        error_log(get_class($error) . ' in ' . basename($error->getFile()) . ':' . $error->getLine());
+        http_response_code(503);
+        if (is_api_request()) {
+            header('Content-Type: application/json');
+            echo json_encode(['ok'=>false, 'message'=>'Service temporarily unavailable. Please try again later.']);
+        } else {
+            echo 'Service temporarily unavailable. Please try again later.';
+        }
+    });
     ini_set('log_errors', '1');
     ini_set('error_log', ROOT . '/storage/php_errors.log');
     if (!headers_sent()) {
@@ -23,7 +33,7 @@ if (PHP_SAPI !== 'cli') {
         'samesite' => 'Lax',
         'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
     ]);
-    session_start();
+    if (!session_start()) throw new RuntimeException('Session storage unavailable');
 }
 
 function e($x): string
@@ -58,53 +68,8 @@ function seed(): array
     return json_decode(file_get_contents(ROOT . '/storage/seed.json'), true, 512, JSON_THROW_ON_ERROR);
 }
 
-function store(callable $fn, bool $write = false)
-{
-    if (config('dsn')) {
-        $pdo = new PDO(config('dsn'), config('db_user'), config('db_password'), [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_EMULATE_PREPARES => false,
-        ]);
-        $pdo->exec('CREATE TABLE IF NOT EXISTS app_state (id TINYINT PRIMARY KEY,payload LONGTEXT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
-        $s = $pdo->prepare('INSERT IGNORE INTO app_state(id,payload) VALUES(1,?)');
-        $s->execute([json_encode(seed(), JSON_UNESCAPED_UNICODE)]);
-        $pdo->beginTransaction();
-        try {
-            $data = json_decode($pdo->query('SELECT payload FROM app_state WHERE id=1 FOR UPDATE')->fetchColumn(), true, 512, JSON_THROW_ON_ERROR);
-            $result = $fn($data);
-            if ($write) {
-                $s = $pdo->prepare('UPDATE app_state SET payload=? WHERE id=1');
-                $s->execute([json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]);
-            }
-            $pdo->commit();
-            return $result;
-        } catch (Throwable $ex) {
-            $pdo->rollBack();
-            throw $ex;
-        }
-    }
-
-    $lock = fopen(ROOT . '/storage/state.lock', 'c');
-    if (!$lock) {
-        throw new RuntimeException('Storage unavailable');
-    }
-    flock($lock, LOCK_EX);
-    try {
-        $path = ROOT . '/storage/state.json';
-        $data = is_file($path) ? json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR) : seed();
-        $result = $fn($data);
-        if ($write) {
-            $tmp = tempnam(ROOT . '/storage', 'state-');
-            if (file_put_contents($tmp, json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) === false || !rename($tmp, $path)) {
-                throw new RuntimeException('Unable to save');
-            }
-        }
-        return $result;
-    } finally {
-        flock($lock, LOCK_UN);
-        fclose($lock);
-    }
-}
+require_once __DIR__ . '/database.php';
+require_once __DIR__ . '/verification.php';
 
 function data(): array
 {
@@ -290,10 +255,11 @@ function track($page): void
     }
     $day = date('Y-m-d');
     $visitor = $_SESSION['visitor'] ??= uid();
-    store(function (&$d) use ($day, $visitor, $page) {
-        $d['visits'][] = ['day' => $day, 'visitor' => $visitor, 'page' => $page];
-        $d['visits'] = array_slice($d['visits'], -20000);
-    }, true);
+    add_visit(db(), compact('day', 'visitor', 'page'));
+    if (random_int(1, 100) === 1) {
+        db()->exec('DELETE FROM smart_visits WHERE seq < (SELECT cutoff FROM
+            (SELECT seq AS cutoff FROM smart_visits ORDER BY seq DESC LIMIT 19999,1) AS recent)');
+    }
 }
 
 function published($d): array
@@ -337,6 +303,11 @@ function product_gallery_list(array $item): array
     return array_values(array_unique($pool));
 }
 
+function admin_version(array $admin): string
+{
+    return hash('sha256', $admin['email'] . '|' . $admin['password']);
+}
+
 function current_admin(): ?array
 {
     $id = $_SESSION['admin'] ?? '';
@@ -349,8 +320,8 @@ function current_admin(): ?array
         return null;
     }
     foreach (data()['admins'] as $a) {
-        if ($a['id'] === $id) {
-            $_SESSION['admin_last_active'] = time();
+        if ($a['id'] === $id && hash_equals(admin_version($a), $_SESSION['admin_version'] ?? '')) {
+            if (empty($_SERVER['HTTP_X_ADMIN_POLL'])) $_SESSION['admin_last_active'] = time();
             return $a;
         }
     }
@@ -367,49 +338,29 @@ function admin_only(): void
 
 function rate_bucket_key(string $action, string $identifier = ''): string
 {
-    $ip = $_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
-    $ip = trim(explode(',', (string)$ip)[0]);
-    $salt = (string)config('rate_salt', __DIR__);
-    return hash('sha256', $action . '|' . $ip . '|' . strtolower(trim($identifier)) . '|' . $salt);
+    // Forwarded headers must be resolved by a trusted reverse proxy at the server.
+    $ip = str_starts_with($action, 'recipient:') ? '' : ($_SERVER['REMOTE_ADDR'] ?? 'local');
+    return hash('sha256', $action . '|' . $ip . '|' . strtolower(trim($identifier)));
 }
 
-function rate_limit_store_mutate(callable $fn): array
+function rate_limit_store_mutate(string $key, callable $fn): array
 {
-    $lockPath = ROOT . '/storage/rate_limits.lock';
-    $dataPath = ROOT . '/storage/rate_limits.json';
-    $lock = @fopen($lockPath, 'c');
-    if (!$lock) {
-        return ['allowed' => true, 'remaining' => 1, 'retry_seconds' => 0, 'retry_minutes' => 0, 'message' => ''];
-    }
-    flock($lock, LOCK_EX);
-    try {
-        $now = time();
-        $records = [];
-        if (is_file($dataPath)) {
-            $decoded = json_decode((string)@file_get_contents($dataPath), true);
-            if (is_array($decoded)) {
-                $records = $decoded;
-            }
+    if (random_int(1, 100) === 1) db()->exec('DELETE FROM smart_limits WHERE expires_at < UNIX_TIMESTAMP() LIMIT 500');
+    return transaction(function (PDO $pdo) use ($key, $fn) {
+        $pdo->prepare("INSERT INTO smart_limits (bucket,counters,expires_at) VALUES (?,'{}',0) ON DUPLICATE KEY UPDATE bucket=bucket")->execute([$key]);
+        $stmt = $pdo->prepare('SELECT counters FROM smart_limits WHERE bucket=? FOR UPDATE');
+        $stmt->execute([$key]);
+        $records = [$key => json_decode($stmt->fetchColumn(), true, 512, JSON_THROW_ON_ERROR)];
+        $result = $fn($records, time());
+        if (empty($records[$key])) {
+            $pdo->prepare('DELETE FROM smart_limits WHERE bucket=?')->execute([$key]);
+        } else {
+            $row = $records[$key];
+            $pdo->prepare('UPDATE smart_limits SET counters=?,expires_at=? WHERE bucket=?')
+                ->execute([json_encode($row, JSON_THROW_ON_ERROR), max($row['reset_at'], $row['locked_until']), $key]);
         }
-        // Prune stale buckets older than 2 hours to keep storage compact
-        foreach ($records as $k => $rec) {
-            $exp = max((int)($rec['reset_at'] ?? 0), (int)($rec['locked_until'] ?? 0));
-            if ($exp > 0 && $exp < ($now - 300)) {
-                unset($records[$k]);
-            }
-        }
-        $res = $fn($records, $now);
-        $tmp = @tempnam(ROOT . '/storage', 'rl-');
-        if ($tmp && @file_put_contents($tmp, json_encode($records, JSON_UNESCAPED_UNICODE)) !== false) {
-            @rename($tmp, $dataPath);
-        } elseif ($tmp) {
-            @unlink($tmp);
-        }
-        return $res;
-    } finally {
-        flock($lock, LOCK_UN);
-        fclose($lock);
-    }
+        return $result;
+    });
 }
 
 function rate_limit_check(string $action, int $maxAttempts, int $windowMinutes, string $identifier = '', int $cooldownSeconds = 0, bool $increment = true): array
@@ -417,7 +368,7 @@ function rate_limit_check(string $action, int $maxAttempts, int $windowMinutes, 
     $windowSeconds = max(60, $windowMinutes * 60);
     $key = rate_bucket_key($action, $identifier);
 
-    return rate_limit_store_mutate(function (array &$records, int $now) use ($key, $maxAttempts, $windowSeconds, $windowMinutes, $cooldownSeconds, $increment): array {
+    return rate_limit_store_mutate($key, function (array &$records, int $now) use ($key, $maxAttempts, $windowSeconds, $windowMinutes, $cooldownSeconds, $increment): array {
         $rec = $records[$key] ?? null;
 
         if ($rec && !empty($rec['locked_until']) && (int)$rec['locked_until'] > $now) {
@@ -486,7 +437,7 @@ function rate_limit_check(string $action, int $maxAttempts, int $windowMinutes, 
 function rate_limit_reset(string $action, string $identifier = ''): void
 {
     $key = rate_bucket_key($action, $identifier);
-    rate_limit_store_mutate(function (array &$records) use ($key): array {
+    rate_limit_store_mutate($key, function (array &$records) use ($key): array {
         unset($records[$key]);
         return ['allowed' => true];
     });
@@ -538,111 +489,4 @@ function valid_phone(string $phone): bool
 {
     $digits = preg_replace('/\D+/', '', $phone);
     return strlen($digits) >= 7 && strlen($digits) <= 15 && preg_match('/^[\d\s+\-().]{7,24}$/', trim($phone)) === 1;
-}
-
-function otp_issue(string $email, string $purpose, int $ttlMinutes = 10, int $maxPerWindow = 3, int $windowMinutes = 15): array
-{
-    $emailNorm = strtolower(trim($email));
-    $check = rate_limit_check('otp_send_' . $purpose, $maxPerWindow, $windowMinutes, $emailNorm, 45, true);
-    if (!$check['allowed']) {
-        return [
-            'ok' => false,
-            'otp' => null,
-            'message' => $check['message'],
-            'retry_minutes' => $check['retry_minutes'],
-        ];
-    }
-
-    $otp = str_pad((string)random_int(100000, 999999), 6, '0', STR_PAD_LEFT);
-    $now = time();
-    $expiresAt = $now + ($ttlMinutes * 60);
-
-    store(function (&$d) use ($emailNorm, $purpose, $otp, $now, $expiresAt) {
-        $otps = $d['otps'] ?? [];
-        // Keep only non-expired, non-matching-active OTPs (prune > 24h old)
-        $cleaned = [];
-        foreach ($otps as $row) {
-            if (($row['expires_at'] ?? 0) < ($now - 3600)) {
-                continue;
-            }
-            if (($row['email'] ?? '') === $emailNorm && ($row['purpose'] ?? '') === $purpose && empty($row['used'])) {
-                $row['used'] = true;
-            }
-            $cleaned[] = $row;
-        }
-        $cleaned[] = [
-            'id' => uid(),
-            'email' => $emailNorm,
-            'purpose' => $purpose,
-            'hash' => hash('sha256', $otp . '|' . $emailNorm . '|' . $purpose),
-            'attempts' => 0,
-            'created_at' => $now,
-            'expires_at' => $expiresAt,
-            'used' => false,
-        ];
-        $d['otps'] = array_slice($cleaned, -100);
-    }, true);
-
-    return [
-        'ok' => true,
-        'otp' => $otp,
-        'expires_minutes' => $ttlMinutes,
-        'remaining_requests' => $check['remaining'],
-        'message' => 'Verification code generated.',
-    ];
-}
-
-function otp_verify(string $email, string $purpose, string $code, int $maxAttempts = 5, int $lockMinutes = 15): array
-{
-    $emailNorm = strtolower(trim($email));
-    $cleanCode = preg_replace('/\D+/', '', trim($code));
-
-    $lockCheck = rate_limit_check('otp_verify_lock_' . $purpose, $maxAttempts, $lockMinutes, $emailNorm, 0, false);
-    if (!$lockCheck['allowed']) {
-        return ['ok' => false, 'locked' => true, 'message' => $lockCheck['message']];
-    }
-
-    if (strlen($cleanCode) !== 6) {
-        return ['ok' => false, 'locked' => false, 'message' => 'Please enter a valid 6-digit verification code.'];
-    }
-
-    $now = time();
-    $expectedHash = hash('sha256', $cleanCode . '|' . $emailNorm . '|' . $purpose);
-
-    $res = store(function (&$d) use ($emailNorm, $purpose, $expectedHash, $now, $maxAttempts): array {
-        $otps = $d['otps'] ?? [];
-        for ($i = count($otps) - 1; $i >= 0; $i--) {
-            $row = &$otps[$i];
-            if (($row['email'] ?? '') !== $emailNorm || ($row['purpose'] ?? '') !== $purpose || !empty($row['used'])) {
-                continue;
-            }
-            if ((int)($row['expires_at'] ?? 0) < $now) {
-                $row['used'] = true;
-                $d['otps'] = $otps;
-                return ['ok' => false, 'expired' => true, 'message' => 'Verification code has expired. Please request a new one.'];
-            }
-            if (hash_equals((string)$row['hash'], $expectedHash)) {
-                $row['used'] = true;
-                $d['otps'] = $otps;
-                return ['ok' => true, 'message' => 'Verified successfully.'];
-            }
-            $row['attempts'] = (int)($row['attempts'] ?? 0) + 1;
-            $left = max(0, $maxAttempts - $row['attempts']);
-            if ($row['attempts'] >= $maxAttempts) {
-                $row['used'] = true;
-                $d['otps'] = $otps;
-                return ['ok' => false, 'invalidate' => true, 'message' => 'Too many incorrect attempts. This code has been invalidated.'];
-            }
-            $d['otps'] = $otps;
-            return ['ok' => false, 'message' => "Incorrect verification code. {$left} attempt(s) remaining."];
-        }
-        return ['ok' => false, 'message' => 'No active verification code found. Please request a new OTP.'];
-    }, true);
-
-    if (!empty($res['ok'])) {
-        rate_limit_reset('otp_verify_lock_' . $purpose, $emailNorm);
-    } else {
-        rate_limit_check('otp_verify_lock_' . $purpose, $maxAttempts, $lockMinutes, $emailNorm, 0, true);
-    }
-    return $res;
 }

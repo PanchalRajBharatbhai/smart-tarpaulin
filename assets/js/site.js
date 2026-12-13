@@ -1,42 +1,6 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 
-// Branded Preloader (first visit or returning to home page)
-const pageLoader = $('#pageLoader');
-if (pageLoader && !pageLoader.hasAttribute('hidden')) {
-  let startAt = Date.now();
-  const minDisplay = (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) ? 250 : 2400;
-  let closed = false;
-
-  const hideLoader = () => {
-    if (closed) return;
-    closed = true;
-    const elapsed = Date.now() - startAt;
-    const wait = Math.max(0, minDisplay - elapsed);
-    setTimeout(() => {
-      pageLoader.classList.remove('active');
-      setTimeout(() => pageLoader.setAttribute('hidden', ''), 460);
-    }, wait);
-  };
-
-  if (document.readyState === 'complete') {
-    hideLoader();
-  } else {
-    window.addEventListener('load', hideLoader, { once: true });
-    setTimeout(hideLoader, 3000);
-  }
-
-  window.addEventListener('pageshow', (e) => {
-    if (e.persisted && document.body.dataset.page === 'home') {
-      startAt = Date.now();
-      closed = false;
-      pageLoader.removeAttribute('hidden');
-      pageLoader.classList.add('active');
-      hideLoader();
-    }
-  });
-}
-
 // Header scroll shadow (rAF-throttled) & mobile nav
 let scrollTicking = false;
 window.addEventListener('scroll', () => {
@@ -52,6 +16,8 @@ window.addEventListener('scroll', () => {
 if ($('#menu')) {
   $('#menu').onclick = () => {
     const nav = $('#mainNav') || $('nav');
+    $('#headerSearchForm')?.classList.remove('open');
+    $('#searchToggleBtn')?.setAttribute('aria-expanded', 'false');
     const open = nav.classList.toggle('open');
     $('#menu').setAttribute('aria-expanded', open ? 'true' : 'false');
   };
@@ -88,6 +54,7 @@ document.addEventListener('click', (e) => {
   const quoteBtn = e.target.closest('.quote');
   if (quoteBtn) {
     if (quoteBtn.tagName === 'A') e.preventDefault();
+    $('#enquiry input[name=product]').dispatchEvent(new Event('input', { bubbles: true }));
     $('#enquiry input[name=product]').value = quoteBtn.dataset.product || '';
     const pidInput = $('#enquiry input[name=product_id]');
     if (pidInput) pidInput.value = quoteBtn.dataset.productId || '';
@@ -197,8 +164,33 @@ $$('.ajax').forEach((form) => {
     form.querySelectorAll('.is-invalid').forEach((el) => el.classList.remove('is-invalid'));
     setTimeout(() => form.querySelectorAll('textarea[maxlength]').forEach(syncCharCount), 0);
   });
+  const verification = form.querySelector('.email-check');
+  const submit = form.querySelector('button[type="submit"]');
+  const otp = verification?.querySelector('input');
+  let countdown;
+  function resetVerification() {
+    if (!otp) return;
+    clearInterval(countdown);
+    verification.hidden = true;
+    otp.disabled = true;
+    otp.value = '';
+    submit.textContent = 'Send verification code';
+  }
+  form.addEventListener('reset', resetVerification);
+  form.addEventListener('input', event => {
+    if (otp && !otp.disabled && event.target !== otp) {
+      resetVerification();
+      form.querySelector('.result').textContent = 'Details changed. Request a new code.';
+    }
+  });
+  verification?.querySelector('.resend-code').addEventListener('click', () => {
+    resetVerification();
+    form.requestSubmit();
+  });
+
   form.onsubmit = async (e) => {
     e.preventDefault();
+    if (submit?.disabled) return;
     const resEl = form.querySelector('.result');
     const submitBtn = form.querySelector('button[type="submit"], button:not([type])');
     resEl.className = 'result';
@@ -212,8 +204,26 @@ $$('.ajax').forEach((form) => {
       });
       const data = await res.json();
       resEl.textContent = data.message || 'Done.';
-      resEl.className = 'result ' + (res.ok ? 'is-ok' : 'is-err');
-      if (res.ok) {
+      if (res.status === 202 && data.verification_required && otp) {
+        verification.hidden = false;
+        otp.disabled = false;
+        otp.required = true;
+        otp.focus();
+        submit.textContent = 'Verify and submit enquiry';
+        const resend = verification.querySelector('.resend-code');
+        const until = Date.now() + 45000;
+        function tick() {
+          const seconds = Math.ceil((until - Date.now()) / 1000);
+          resend.disabled = seconds > 0;
+          resend.textContent = seconds > 0 ? 'Resend in ' + seconds + 's' : 'Request a new code';
+          if (seconds <= 0) clearInterval(countdown);
+        }
+        countdown = setInterval(tick, 1000);
+        tick();
+        return;
+      }
+      resEl.className = 'result ' + (res.ok && data.ok ? 'is-ok' : 'is-err');
+      if (res.ok && data.ok) {
         form.reset();
         const dlg = form.closest('dialog');
         if (dlg) {
@@ -394,30 +404,66 @@ if ($('#chatToggle')) {
   });
 }
 
-// Hero Copy Slides (video keeps looping continuously in background)
-const slides = [
-  ['Protection built<br>for the real world.', 'Versatile tarpaulin solutions for transport, agriculture and industrial applications.'],
-  ['Heavy-duty cargo<br>&amp; transit protection.', 'Weather-resistant tarpaulin covers built for commercial logistics and fleets.'],
-  ['Cover what matters.', 'Practical protection for agricultural materials, crops and outdoor storage.']
-];
+// Keep manual pauses separate from temporary pauses while the hero is out of view.
+const heroVideo = $('#heroVideo');
+if (heroVideo) {
+  const toggle = $('#heroToggle');
+  const film = $('#film');
+  const player = film.querySelector('video');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const source = matchMedia('(max-width: 768px)').matches
+    ? heroVideo.dataset.mobile : heroVideo.dataset.desktop;
+  let enabled = !motion.matches && !navigator.connection?.saveData;
+  let visible = true;
 
-let heroIdx = 0;
-function setHeroSlide(n) {
-  heroIdx = n;
-  const s = slides[n];
-  const copy = $('.hero-copy');
-  if (copy) {
-    copy.classList.add('is-fading');
-    setTimeout(() => {
-      if ($('#headline')) $('#headline').innerHTML = s[0];
-      if ($('#heroText')) $('#heroText').textContent = s[1];
-      copy.classList.remove('is-fading');
-    }, 260);
+  function updateToggle() {
+    const playing = !heroVideo.paused;
+    toggle.classList.toggle('playing', playing);
+    toggle.setAttribute('aria-label', playing ? 'Pause background video' : 'Play background video');
   }
-}
 
-if ($('#hero') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-  setInterval(() => setHeroSlide((heroIdx + 1) % slides.length), 6500);
+  function syncPlayback() {
+    if (!enabled || !visible || document.hidden || film.open) {
+      heroVideo.pause();
+      return;
+    }
+    if (!heroVideo.src) heroVideo.src = source;
+    heroVideo.muted = true;
+    heroVideo.play().catch(updateToggle);
+  }
+
+  toggle.hidden = false;
+  toggle.addEventListener('click', () => {
+    enabled = heroVideo.paused;
+    syncPlayback();
+  });
+  heroVideo.addEventListener('play', updateToggle);
+  heroVideo.addEventListener('pause', updateToggle);
+  heroVideo.addEventListener('error', () => { toggle.hidden = true; });
+  document.addEventListener('visibilitychange', syncPlayback);
+  motion.addEventListener?.('change', () => {
+    if (motion.matches) {
+      enabled = false;
+      syncPlayback();
+    }
+  });
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      syncPlayback();
+    });
+    observer.observe(heroVideo);
+  }
+  $('#watchFilm').addEventListener('click', () => {
+    heroVideo.pause();
+    if (!player.src) player.src = source;
+    player.play().catch(() => {});
+  });
+  film.addEventListener('close', () => {
+    player.pause();
+    syncPlayback();
+  });
+  syncPlayback();
 }
 
 // Home Applications Inspiration Carousel (auto-slides all gallery images)
@@ -581,7 +627,7 @@ const setupAutocomplete = (inputEl, suggestEl, onTyping) => {
       });
       if (!r.ok) return;
       const data = await r.json();
-      renderSuggest(data, q);
+      if (document.activeElement === inputEl && q === inputEl.value.trim()) renderSuggest(data, q);
     } catch {}
   };
 
@@ -625,6 +671,8 @@ if ($('#searchToggleBtn')) {
   $('#searchToggleBtn').onclick = () => {
     const form = $('#headerSearchForm');
     if (!form) return;
+    $('#mainNav')?.classList.remove('open');
+    $('#menu')?.setAttribute('aria-expanded', 'false');
     const isOpen = form.classList.toggle('open');
     $('#searchToggleBtn').setAttribute('aria-expanded', isOpen ? 'true' : 'false');
     if (isOpen) $('#globalSearch')?.focus();
@@ -634,10 +682,10 @@ if ($('#searchToggleBtn')) {
 // Products Catalogue Filter, Category Pills, Sort & Live Suggest
 const catalogue = $('#catalogue');
 if (catalogue) {
-  let activeCat = $('.pill.active')?.dataset.cat || 'All';
+  const cards = Array.from(catalogue.children);
+  let activeCat = $('#catPills .pill.active')?.dataset.cat || 'All';
 
   const applyCatalogFilter = () => {
-    const cards = Array.from(catalogue.children);
     const query = ($('#filter')?.value || '').trim().toLowerCase();
     const words = query ? query.split(/\s+/) : [];
     const sortVal = $('#sortSelect')?.value || 'default';
@@ -658,6 +706,7 @@ if (catalogue) {
       if (show) visibleCount++;
     });
 
+    $('#emptyCatalogue').hidden = visibleCount !== 0;
     if ($('#prodCount')) {
       $('#prodCount').textContent = `${visibleCount} of ${cards.length} products`;
     }
@@ -757,6 +806,7 @@ if (pdMain) {
     const gsm = $('#gsmOpts .gsm-btn.active')?.dataset.val || '';
     const color = $('#colorOpts .swatch.active')?.dataset.val || '';
     const qty = qtyInput?.value || '1';
+    $('#enquiry input[name=product]').dispatchEvent(new Event('input', { bubbles: true }));
     $('#enquiry input[name=product]').value = $('#pdQuoteBtn').dataset.product || '';
     const pidInput = $('#enquiry input[name=product_id]');
     if (pidInput) pidInput.value = $('#pdQuoteBtn').dataset.productId || '';
@@ -803,74 +853,6 @@ setTimeout(() => {
     img.closest('.p-thumb, .range-img, .mosaic-item, .inspire-slide')?.classList.add('img-ready');
   });
 }, 2500);
-
-// Non-blocking Deferred Hero Video Autoplay & Loop
-const heroVideo = $('#heroVideo');
-if (heroVideo) {
-  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const saveData = navigator.connection && navigator.connection.saveData;
-  if (!reducedMotion && !saveData) {
-    const startHeroVideo = () => {
-      const src = window.innerWidth <= 768
-        ? heroVideo.dataset.srcMobile
-        : heroVideo.dataset.srcDesktop;
-      if (!src || heroVideo.getAttribute('src') === src) return;
-      heroVideo.muted = true;
-      heroVideo.defaultMuted = true;
-      heroVideo.loop = true;
-      heroVideo.playsInline = true;
-      heroVideo.setAttribute('muted', '');
-      heroVideo.setAttribute('playsinline', '');
-      heroVideo.setAttribute('webkit-playsinline', '');
-      heroVideo.src = src;
-
-      const showVideo = () => heroVideo.classList.add('is-playing');
-      heroVideo.addEventListener('canplay', showVideo, { once: true });
-      heroVideo.addEventListener('playing', showVideo, { once: true });
-      heroVideo.addEventListener('ended', () => {
-        heroVideo.currentTime = 0;
-        heroVideo.play().catch(() => {});
-      });
-
-      heroVideo.load();
-      const playPromise = heroVideo.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {});
-      }
-
-      // Pause video decoding when scrolled offscreen or tab hidden for silky smooth scroll
-      if ('IntersectionObserver' in window) {
-        const heroObs = new IntersectionObserver((entries) => {
-          const entry = entries[0];
-          if (!entry) return;
-          if (entry.isIntersecting && !document.hidden) {
-            heroVideo.play().catch(() => {});
-          } else {
-            heroVideo.pause();
-          }
-        }, { threshold: 0.05 });
-        heroObs.observe(heroVideo);
-      }
-
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-          heroVideo.pause();
-        } else {
-          const rect = heroVideo.getBoundingClientRect();
-          if (rect.bottom > 0 && rect.top < window.innerHeight) {
-            heroVideo.play().catch(() => {});
-          }
-        }
-      });
-    };
-
-    if (document.readyState === 'complete') {
-      setTimeout(startHeroVideo, 80);
-    } else {
-      window.addEventListener('load', () => setTimeout(startHeroVideo, 80), { once: true });
-    }
-  }
-}
 
 // Staggered Scroll-Reveal Animations
 if ('IntersectionObserver' in window) {
