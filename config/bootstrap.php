@@ -18,6 +18,9 @@ if (PHP_SAPI !== 'cli') {
     ini_set('log_errors', '1');
     ini_set('error_log', ROOT . '/storage/php_errors.log');
     if (!headers_sent()) {
+        if (preg_match('~/(admin|api)/~', $_SERVER['SCRIPT_NAME'] ?? '')) {
+            header('X-Robots-Tag: noindex, nofollow');
+        }
         header('X-Frame-Options: SAMEORIGIN');
         header('X-Content-Type-Options: nosniff');
         header('X-XSS-Protection: 0');

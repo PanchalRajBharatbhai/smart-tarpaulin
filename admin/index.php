@@ -378,7 +378,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             if (!BrevoMailer::isConfigured($dLatest)) {
                 throw new RuntimeException('Save your Brevo API Key and Sender Email first.');
             }
-            $html = mail_tpl_security_notice('Brevo Email Test Successful', 'Your SMART Tarpaulin transactional email integration with Brevo v3 API is working properly.');
+            $html = mail_layout('Email delivery test', 'DELIVERY TEST', 'Your inbox is connected', 'SMART Tarpaulin sales desk', '<p>You received this test message from the admin dashboard through Brevo. Check your sender name, reply address and mobile layout before going live.</p>');
             $ok = BrevoMailer::sendSync($toEmail, 'SMART Admin', 'Test Email — SMART Tarpaulin Brevo Setup', $html, null, ['test-email'], $dLatest);
             if (!$ok) {
                 throw new RuntimeException('Brevo test failed: ' . (BrevoMailer::$lastError ?: 'Unknown API error'));

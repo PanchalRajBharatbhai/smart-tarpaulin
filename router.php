@@ -1,5 +1,9 @@
 <?php
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+if ($path === '/robots.txt') {
+    require __DIR__ . '/robots.php';
+    return true;
+}
 if (preg_match('~/(?:sitemap\.xml)$~i', $path)) {
     require __DIR__ . '/sitemap.php';
     return true;

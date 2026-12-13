@@ -4,7 +4,7 @@
 
 Run on a PHP 8.2+ host with MySQL 8, InnoDB, utf8mb4, PHP sessions, PDO MySQL, mbstring, ctype, fileinfo, cURL, current CA certificates and GD with WebP support. Use a supported, patched release. Keep PHP sessions and uploads persistent. Static hosting cannot run this app. The project has no frontend build step.
 
-Admin sign-in, contact and quote submissions require working transactional email. Verify a sender in Brevo and allow outbound HTTPS to api.brevo.com. The FAQ assistant works without an AI key. Email service availability, DNS, HTTPS and host-specific settings must be checked on the target host.
+Admin sign-in, contact and quote submissions require working transactional email. Verify a sender in Brevo and allow outbound HTTPS to api.brevo.com. The sales assistant works without an AI key. Email service availability, DNS, HTTPS and host-specific settings must be checked on the target host.
 
 ## Fresh installation or upgrade
 
@@ -42,3 +42,12 @@ The owner can use `php setup.php --reset "$admin_email" --stdin` in the same pip
 ## Development
 
 With the same prerequisites and private config in place, run `php -S 127.0.0.1:3000 router.php` from the repository. Use the built-in server only for development. In the current Cloud workspace use /workspace/.smart-db/php for PHP. If the isolated local MySQL process is stopped, start /workspace/.smart-db/start in a separate terminal first. Cloud preview requires port 3000 under HTTP Previews and binding to 0.0.0.0. Credentials and MySQL data are intentionally excluded from the deployment ZIP.
+
+## Brand, email and search launch
+
+- Set `site_url` in config/local.php or `SMART_SITE_URL` to the real HTTPS address, including any installation subdirectory. This pins canonical URLs and enables the safe dashboard link in sales emails. The admin button stays hidden without this setting.
+- On Apache keep the root .htaccess rewrite for robots.txt. For other servers route /robots.txt to robots.php along with the sitemap and llms routes. For a subdirectory installation, the domain owner must include the absolute sitemap URL in the domain-root robots.txt.
+- Verify the sending domain in Brevo, publish the DNS records shown by Brevo, and confirm the sender and reply inbox. Notifications go separately to the configured notification address, public sales email and registered administrators, deduplicated by address. Check all recipients are authorized to receive customer information. Customer acknowledgements are enabled by default. Use Admin Settings to send a test and check a real quote and contact enquiry after deployment. Review Brevo transactional logs for delivery and bounce status. An enquiry saved in MySQL does not guarantee email delivery.
+- Verify the production domain in Google Search Console and submit /sitemap.xml. Inspect the home, catalogue and product pages, and check indexing and rich result eligibility. Keep the Google Business Profile address, phone and opening hours consistent with the site. Use real product photos and verified descriptions, specifications and prices. No search position is guaranteed.
+- The sales assistant now uses local English rules and published catalogue data. It recognizes common Hinglish terms and uses the last matched product for short follow-ups in the current chat. Reset clears that context. No external language model or key is used.
+- From the checkout run `php tests/brand.php` to check templates, recipients, product answers and metadata offline without sending mail. The production ZIP excludes tests.

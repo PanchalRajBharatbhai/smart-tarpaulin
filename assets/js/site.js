@@ -344,6 +344,8 @@ const appendChatMsg = (text, who, links = [], quoteProduct = null) => {
 
 if ($('#chatToggle')) {
   let chatBusy = false;
+  let chatProduct = '';
+  let chatVersion = 0;
   $('#chatToggle').onclick = () => {
     $('#chat').hidden = !$('#chat').hidden;
     if (!$('#chat').hidden) $('#chatForm input[name=question]')?.focus();
@@ -353,7 +355,9 @@ if ($('#chatToggle')) {
     const box = $('#messages');
     if (!box) return;
     box.innerHTML = '';
-    appendChatMsg('**Hello! Welcome to SMART Tarpaulin.**\nAsk me about any product, 70–450 GSM grades, colors, bulk pricing, or our Ahmedabad sales desk.', 'bot');
+    chatVersion++;
+    chatProduct = '';
+    appendChatMsg('**Welcome to SMART Tarpaulin!**\nWhat would you like to cover? I can help you compare products, check listed prices or request a quote.', 'bot');
   });
 
   const sendChatQuestion = async (questionText) => {
@@ -375,6 +379,8 @@ if ($('#chatToggle')) {
 
     const fd = new FormData(form);
     fd.set('question', q);
+    fd.set('product_context', chatProduct);
+    const version = chatVersion;
     try {
       const r = await fetch('api/chat.php', {
         method: 'POST',
@@ -383,6 +389,8 @@ if ($('#chatToggle')) {
       });
       const j = await r.json();
       typing.remove();
+      if (version !== chatVersion) return;
+      if (j.ok) chatProduct = j.quote_product?.id || '';
       appendChatMsg(j.message || 'Please contact our team for details.', 'bot', j.links || [], j.quote_product || null);
     } catch {
       typing.remove();

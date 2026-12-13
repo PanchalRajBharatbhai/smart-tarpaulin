@@ -19,7 +19,7 @@ track($page);
 
 $title = $page === 'product' && $p ? $p['name'] : ucfirst($page);
 $approvedReviews = array_values(array_filter($d['reviews'], fn($r) => !empty($r['approved'])));
-$seo = seo_meta($page, $p, $allProducts, $s, $approvedReviews);
+$seo = seo_meta($page, $p, $allProducts, $s);
 
 function enquiry_notice(array $data): void
 {
@@ -149,15 +149,8 @@ function product_thumbs(array $item): array
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title><?= e($seo['title']) ?> | SMART Tarpaulin</title>
     <meta name="description" content="<?= e($seo['description']) ?>">
-    <meta name="keywords" content="<?= e($seo['keywords']) ?>">
-    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
-    <meta name="author" content="Mamta Tarpaulin (SMART Tarpaulin)">
-    <meta name="geo.region" content="IN-GJ">
-    <meta name="geo.placename" content="Ahmedabad, Gujarat, India">
-    <meta name="geo.position" content="22.9935;72.7382">
-    <meta name="ICBM" content="22.9935, 72.7382">
-    <meta name="distribution" content="global">
-    <meta name="coverage" content="India, South Asia, Middle East, Southeast Asia, Asia">
+    <meta name="robots" content="<?= (($page === 'product' && !$p) || isset($_GET['q'])) ? 'noindex' : 'index' ?>, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+    <meta name="author" content="Mamta Tarpaulin">
     <link rel="canonical" href="<?= e($seo['canonical']) ?>">
     <link rel="alternate" hreflang="en" href="<?= e($seo['canonical']) ?>">
     <link rel="alternate" hreflang="x-default" href="<?= e($seo['canonical']) ?>">
@@ -496,22 +489,10 @@ function product_thumbs(array $item): array
     <section class="soft asia-seo-sec" id="asia-supply">
         <div class="wrap seo-asia-grid">
             <div class="anim">
-                <small>PAN-INDIA &amp; ASIA SUPPLY NETWORK</small>
-                <h2>Tarpaulins &amp; rainwear engineered for Asian climates</h2>
-                <p style="color:var(--muted)">From intense tropical monsoons to high-UV industrial transport yards, Mamta Tarpaulin supplies heavy-duty <strong>70–450 GSM HDPE &amp; PP tarpaulins</strong>, laminated truck covers, agricultural pond liners, silage sheets, and <strong>SMART Rain Ponchos</strong> directly from Ahmedabad, Gujarat to dealers, contractors, farms, and exporters across Asia.</p>
-                <div class="asia-chips" aria-label="Asian markets served">
-                    <span>India (All States)</span>
-                    <span>UAE &amp; Dubai</span>
-                    <span>Saudi Arabia</span>
-                    <span>Oman &amp; Qatar</span>
-                    <span>Bangladesh</span>
-                    <span>Sri Lanka</span>
-                    <span>Nepal &amp; Bhutan</span>
-                    <span>Vietnam</span>
-                    <span>Indonesia</span>
-                    <span>Thailand</span>
-                    <span>Malaysia &amp; Singapore</span>
-                </div>
+                <small>AHMEDABAD · GUJARAT</small>
+                <h2>Choosing the right tarpaulin</h2>
+                <p>Covering a truck, protecting a harvest or ordering fabric by the roll? Compare materials and grades in our <a class="more" href="?page=products">product catalogue</a>.</p>
+                <p>For a bulk order, tell our <a class="more" href="?page=contact">Ahmedabad sales team</a> the finished size, quantity and destination. We’ll help you confirm the specifications before quoting.</p>
             </div>
             <div class="faq-list anim">
                 <?php foreach ($seo['faqs'] as $idx => $faq): ?>
@@ -1017,6 +998,7 @@ function product_thumbs(array $item): array
     </div>
     <form class="ajax" action="api/submit.php" method="post">
         <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+        <input type="hidden" name="source" value="quote">
         <input type="hidden" name="type" value="enquiry">
                 <?php enquiry_notice($d); ?>
         <input type="hidden" name="product_id" value="">
@@ -1153,7 +1135,7 @@ $robotSvg = '<svg width="34" height="34" viewBox="0 0 48 48" fill="none" xmlns="
     . '<path d="M38 7l1.1 2.4L41.5 10.5l-2.4 1.1L38 14l-1.1-2.4-2.4-1.1 2.4-1.1L38 7z" fill="#ffd166"/>'
     . '</svg>';
 ?>
-<button class="chat-toggle" id="chatToggle" aria-label="Open SMART AI Assistant" title="SMART AI Assistant">
+<button class="chat-toggle" id="chatToggle" aria-label="Open SMART Sales Assistant" title="SMART Sales Assistant">
     <?= $robotSvg ?>
 </button>
 <div id="chat" hidden>
@@ -1172,7 +1154,7 @@ $robotSvg = '<svg width="34" height="34" viewBox="0 0 48 48" fill="none" xmlns="
     </div>
     <div class="chat-body">
         <div id="messages" aria-live="polite">
-            <div class="msg bot"><strong>Hello! Welcome to SMART Tarpaulin.</strong><br>Ask me about any product, 70–450 GSM grades, colors, bulk pricing, or our Ahmedabad sales desk.</div>
+            <div class="msg bot"><strong>Welcome to SMART Tarpaulin!</strong><br>What would you like to cover? I can help you compare products, check listed prices or request a quote.</div>
         </div>
         <div class="chat-chips" id="chatChips">
             <button type="button" class="chat-chip" data-q="Tell me about SMART Rain Poncho">Rain Poncho</button>

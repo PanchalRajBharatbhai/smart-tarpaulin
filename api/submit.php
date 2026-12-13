@@ -108,6 +108,7 @@ if ($type === 'review') {
         'product' => $productName,
         'product_id' => $productId,
         'product_image' => $productImage,
+        'source' => val('source', 12) === 'quote' ? 'quote' : 'contact',
         'inquiry_type' => $inquiryType,
         'quantity' => val('quantity', 80),
         'gsm' => val('gsm', 60),
@@ -155,7 +156,7 @@ if ($type === 'enquiry') {
     try {
         BrevoMailer::sendEnquiryEmails($row, $d);
     } catch (Throwable) {
-        // Never block enquiry response on mail failures
+        error_log('Enquiry notification failed for reference ' . $id);
     }
 }
 

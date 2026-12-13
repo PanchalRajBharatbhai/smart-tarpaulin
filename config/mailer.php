@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/mail_templates.php';
+require_once __DIR__ . '/seo.php';
 
 class BrevoMailer
 {
@@ -75,6 +76,8 @@ class BrevoMailer
     {
         $text = preg_replace('/<style\b[^>]*>(.*?)<\/style>/is', '', $html);
         $text = preg_replace('/<script\b[^>]*>(.*?)<\/script>/is', '', (string)$text);
+        $text = preg_replace('/<head\b[^>]*>.*?<\/head>/is', '', (string)$text);
+        $text = preg_replace('/<\/td>/i', " ", (string)$text);
         $text = preg_replace('/<br\s*\/?>/i', "\n", (string)$text);
         $text = preg_replace('/<\/(p|h[1-6]|tr|div|li)>/i', "\n", (string)$text);
         $text = strip_tags((string)$text);
@@ -188,13 +191,20 @@ class BrevoMailer
             return;
         }
         $cfg = self::settings($d);
-        if ($cfg['api_key'] === '' || !filter_var($cfg['from_email'], FILTER_VALIDATE_EMAIL) || !function_exists('curl_multi_init')) {
+        if ($cfg['api_key'] === '' || !filter_var($cfg['from_email'], FILTER_VALIDATE_EMAIL)) {
             return;
         }
 
-        register_shutdown_function(function () use ($messages, $cfg): void {
+        register_shutdown_function(function () use ($messages, $cfg, $d): void {
+            if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
             if (function_exists('fastcgi_finish_request')) {
                 @fastcgi_finish_request();
+            }
+            if (!function_exists('curl_multi_init')) {
+                foreach ($messages as $m) {
+                    self::sendSync($m['toEmail'], $m['toName'], $m['subject'], $m['html'], $m['replyTo'] ?? null, $m['tags'] ?? [], $d);
+                }
+                return;
             }
             $mh = curl_multi_init();
             $handles = [];
@@ -261,40 +271,47 @@ class BrevoMailer
         if (!self::isConfigured($d)) {
             return;
         }
-        $cfg = self::settings($d);
-        $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-        $host = $_SERVER['HTTP_HOST'] ?? '';
-        $adminUrl = $host !== '' ? "{$scheme}://{$host}/admin/index.php?tab=enquiries" : '';
+        $batch = self::enquiryMessages($row, $d);
+        self::sendBatchAsync($batch, $d);
+    }
 
+    public static function enquiryMessages(array $row, array $d): array
+    {
+        $cfg = self::settings($d);
+        $base = public_site_url();
+        $adminUrl = $base ? $base . '/admin/index.php?tab=enquiries' : '';
         $batch = [];
         $adminHtml = mail_tpl_admin_enquiry($row, $adminUrl);
-        $isProd = ($row['inquiry_type'] ?? '') === 'product' || trim((string)($row['product'] ?? '')) !== '';
-        $typeLabel = $isProd ? 'Product Quote' : 'Contact Enquiry';
+        $isProd = mail_is_quote($row);
+        $typeLabel = $isProd ? 'Quote request' : 'Contact enquiry';
+        $reply = filter_var($d['settings']['email'] ?? '', FILTER_VALIDATE_EMAIL)
+            ?: ($cfg['notify_email'] ?: $cfg['from_email']);
 
         foreach (self::adminRecipients($d) as $rec) {
             $batch[] = [
                 'toEmail' => $rec['email'],
                 'toName' => $rec['name'],
-                'subject' => "[SMART Tarpaulin] New {$typeLabel} from {$row['name']} ({$row['id']})",
+                'subject' => "New " . strtolower($typeLabel) . " · {$row['id']} | SMART Tarpaulin",
                 'html' => $adminHtml,
                 'replyTo' => ['email' => $row['email'], 'name' => $row['name']],
                 'tags' => ['lead-admin', $isProd ? 'product-quote' : 'contact'],
             ];
         }
 
+        if (!$batch) self::logError('No sales recipient configured for enquiry ' . $row['id']);
         if ($cfg['ack_enabled'] && !empty($row['email'])) {
             $userHtml = mail_tpl_customer_ack($row, $d['settings'] ?? []);
             $batch[] = [
                 'toEmail' => $row['email'],
                 'toName' => $row['name'],
-                'subject' => "Enquiry Received (Ref: {$row['id']}) — SMART Tarpaulin",
+                'subject' => "{$typeLabel} received · {$row['id']} | SMART Tarpaulin",
                 'html' => $userHtml,
-                'replyTo' => ['email' => $cfg['from_email'], 'name' => $cfg['from_name']],
+                'replyTo' => ['email' => $reply, 'name' => $cfg['from_name']],
                 'tags' => ['lead-customer-ack'],
             ];
         }
 
-        self::sendBatchAsync($batch, $d);
+        return $batch;
     }
 
     public static function sendForgotPasswordOtp(string $email, string $otp, array $d = []): bool
