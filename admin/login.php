@@ -10,9 +10,11 @@ if ($setupBlocked) http_response_code(503);
 $error = '';
 $notice = isset($_GET['reset']) ? 'Your password has been reset. Sign in with your new password.' : '';
 $pending = $_SESSION['login_challenge'] ?? null;
+if ($pending) $notice = 'Enter the latest six-digit code sent to your email. It expires in 10 minutes.';
 if ($pending && $pending['until'] <= time()) {
     unset($_SESSION['login_challenge']);
     $pending = null;
+    $notice = 'Your sign-in session expired. Please enter your password again.';
 }
 if (!$setupBlocked && $_SERVER['REQUEST_METHOD'] === 'POST') {
     check_csrf();
@@ -22,14 +24,22 @@ if (!$setupBlocked && $_SERVER['REQUEST_METHOD'] === 'POST') {
         redirect('login.php');
     }
     rate('admin_ip', 0, 30, 15);
-    if ($action === 'verify' && $pending) {
+    if (in_array($action, ['verify', 'resend_otp'], true) && $pending) {
         $admin = array_column($d['admins'], null, 'id')[$pending['id']] ?? null;
         if (!$admin || !hash_equals($pending['version'], admin_version($admin))) {
             unset($_SESSION['login_challenge']);
             redirect('login.php');
         }
-        $result = otp_verify($admin['email'], 'admin_login', val('otp', 12));
-        if ($result['ok']) {
+        if ($action === 'resend_otp') {
+            $result = email_challenge($admin['email'], 'admin_login', $d);
+            if ($result['ok']) {
+                $_SESSION['login_challenge']['until'] = min($pending['deadline'] ?? $pending['until'], time() + 1200);
+                redirect('login.php');
+            }
+        } else {
+            $result = otp_verify($admin['email'], 'admin_login', val('otp', 12));
+        }
+        if ($action === 'verify' && $result['ok']) {
             session_regenerate_id(true);
             $_SESSION = [
                 'admin' => $admin['id'],
@@ -41,10 +51,10 @@ if (!$setupBlocked && $_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $error = $result['message'];
         if (isset($result['retry_seconds'])) {
-            http_response_code(429);
+            http_response_code(!empty($result['delivery_failed']) ? 503 : 429);
             header('Retry-After: ' . $result['retry_seconds']);
         }
-    } elseif (!$pending) {
+    } elseif (!$pending && !in_array($action, ['verify', 'resend_otp'], true)) {
         $email = safe_email((string)($_POST['email'] ?? ''), 160);
         $password = (string)($_POST['password'] ?? '');
         rate('admin_login', 1, 5, 15, $email);
@@ -63,13 +73,13 @@ if (!$setupBlocked && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $result = email_challenge($admin['email'], 'admin_login', $d);
             if ($result['ok']) {
                 $pending = $_SESSION['login_challenge'] = [
-                    'id'=>$admin['id'], 'version'=>admin_version($admin), 'until'=>time()+600,
+                    'id'=>$admin['id'], 'version'=>admin_version($admin), 'until'=>time()+1200, 'deadline'=>time()+1800,
                 ];
-                $notice = $result['message'];
+                redirect('login.php');
             } else {
                 $error = $result['message'];
                 if (isset($result['retry_seconds'])) {
-                    http_response_code(429);
+                    http_response_code(!empty($result['delivery_failed']) ? 503 : 429);
                     header('Retry-After: ' . $result['retry_seconds']);
                 }
             }
@@ -85,6 +95,7 @@ if (!$setupBlocked && $_SERVER['REQUEST_METHOD'] === 'POST') {
     <title>Admin Sign In | SMART Tarpaulin</title>
     <link rel="icon" type="image/webp" href="../assets/images/opt/logo.webp">
     <link rel="stylesheet" href="../<?= e(asset_v('assets/css/site.css')) ?>">
+    <script src="../<?= e(asset_v('assets/js/otp.js')) ?>"></script>
 </head>
 <body>
 <div class="auth-wrap">
@@ -104,7 +115,7 @@ if (!$setupBlocked && $_SERVER['REQUEST_METHOD'] === 'POST') {
             <p style="color:var(--muted);font-size:14px;margin-bottom:18px">Manage products, gallery applications, customer enquiries and Brevo email settings.</p>
         <?php endif; ?>
 
-        <?php if ($notice): ?>
+        <?php if ($notice && !$error): ?>
             <div class="admin-alert"><?= e($notice) ?></div>
         <?php endif; ?>
         <?php if ($error): ?>
@@ -118,7 +129,7 @@ if (!$setupBlocked && $_SERVER['REQUEST_METHOD'] === 'POST') {
                     <input class="otp-input" type="text" name="otp" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" inputmode="numeric" required autofocus>
                 </label>
                 <button class="btn btn-full" name="action" value="verify">Verify and sign in</button>
-                <button class="btn outline btn-full" name="action" value="cancel" formnovalidate>Start over</button>
+
             <?php else: ?>
             <label style="font-size:13px;font-weight:600">Email Address
                 <input type="email" name="email" required maxlength="160" autocomplete="email" inputmode="email" placeholder="admin@mamtatarpaulin.com" value="<?= e($_POST['email'] ?? '') ?>">
@@ -130,12 +141,23 @@ if (!$setupBlocked && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 </div>
             </label>
 
-                <div style="display:flex;justify-content:flex-end;margin:4px 0 6px">
-                    <a href="forgot.php" style="font-size:13px;font-weight:600">Forgot password?</a>
-                </div>
+            <a href="forgot.php" class="auth-forgot">Forgot password?</a>
             <button class="btn btn-full">Sign in with email code</button>
             <?php endif; ?>
         </form>
+        <?php if ($pending): ?>
+            <div class="otp-options">
+                <form method="post">
+                    <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+                    <input type="hidden" name="action" value="resend_otp">
+                    <?php otp_resend_button('admin_login'); ?>
+                </form>
+                <form method="post">
+                    <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
+                    <button class="otp-back" name="action" value="cancel">Back to sign in</button>
+                </form>
+            </div>
+        <?php endif; ?>
         <?php endif; ?>
 
         <p style="margin:20px 0 0;text-align:center;font-size:14px">

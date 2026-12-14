@@ -4987,3 +4987,62 @@ input, button, select, textarea { font-family: inherit; }
 .email-check .otp-input { margin: 8px 0 0; font-size: 20px; }
 .resend-code { min-height: 44px; border: 0; background: none; color: var(--green); font-weight: 700; }
 .resend-code:disabled { color: var(--muted); cursor: wait; }
+
+/* Keep sign-in, verification and recovery controls comfortably separated. */
+.auth-card > form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.auth-card > form > label { margin: 0; }
+.auth-card .auth-actions-row { flex-wrap: wrap; gap: 12px 20px; }
+.auth-actions-row a, .auth-actions-row .link, .auth-forgot {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.auth-forgot { justify-self: end; margin-top: -8px; }
+.auth-card > form > .btn { width: 100%; min-height: 48px; white-space: normal; }
+.media-downloads { display: grid; gap: 10px; margin-top: 14px; overflow-wrap: anywhere; }
+.media-downloads a { color: var(--blue); font-weight: 700; }
+.media-downloads label { display: flex; gap: 10px; align-items: center; }
+.media-downloads input[type=checkbox] { width: 20px; height: 20px; margin: 0; flex: none; }
+.media-downloads input[type=file] { max-width: 100%; min-width: 0; }
+.gallery-extras { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+#galGrid .gallery-extras a img { width: 62px; height: 48px; border-radius: 8px; object-fit: cover; }
+
+.otp-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #e0e8f3;
+}
+.otp-options form { margin: 0; min-width: 0; }
+.otp-options .otp-back, .resend-code {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  background: #edf5ff;
+  color: #0759cd;
+  font-variant-numeric: tabular-nums;
+}
+.otp-options .otp-back { background: transparent; color: #39516f; }
+.resend-code:disabled { background: #f1f5fa; color: #526780; cursor: wait; }
+.resend-code:enabled:hover, .otp-options .otp-back:hover { background: #dfeeff; }
+@media (max-width: 480px) {
+  .otp-options form, .otp-options .otp-back, .otp-options .resend-code { width: 100%; }
+}

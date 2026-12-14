@@ -79,23 +79,15 @@ if ($type === 'review') {
     }
 
     $productName = val('product', 120);
-    $productId = val('product_id', 40);
+    $requestedId = val('product_id', 40);
+    $productId = '';
     $productImage = '';
     foreach (published($d) as $prod) {
-        if (($productId !== '' && $prod['id'] === $productId) || ($productName !== '' && strcasecmp($prod['name'], $productName) === 0)) {
+        if (($productName === '' && $requestedId !== '' && $prod['id'] === $requestedId) || ($productName !== '' && strcasecmp($prod['name'], $productName) === 0)) {
             $productId = $prod['id'];
             $productName = $prod['name'];
             $productImage = $prod['image'];
             break;
-        }
-    }
-    if ($productName !== '' && $productImage === '') {
-        foreach (published($d) as $prod) {
-            if (stripos($prod['name'], $productName) !== false || stripos($productName, $prod['name']) !== false) {
-                $productImage = $prod['image'];
-                $productId = $prod['id'];
-                break;
-            }
         }
     }
     $inquiryType = $productName !== '' ? 'product' : 'general';
@@ -126,13 +118,13 @@ if ($type === 'review') {
         rate('enquiry_send', 5, 8, 15);
         $challenge = email_challenge($email, $purpose, $d);
         if (!$challenge['ok']) {
-            http_response_code(isset($challenge['retry_seconds']) ? 429 : 503);
+            http_response_code(!empty($challenge['delivery_failed']) || !isset($challenge['retry_seconds']) ? 503 : 429);
             if (isset($challenge['retry_seconds'])) header('Retry-After: ' . $challenge['retry_seconds']);
             exit(json_encode($challenge));
         }
         $_SESSION['enquiry_digest'] = $digest;
         http_response_code(202);
-        exit(json_encode(['ok'=>false, 'verification_required'=>true, 'message'=>$challenge['message']]));
+        exit(json_encode(['ok'=>false, 'verification_required'=>true, 'resend_after'=>$challenge['resend_after'], 'message'=>$challenge['message']]));
     }
     if (!hash_equals($_SESSION['enquiry_digest'] ?? '', $digest)) {
         http_response_code(422);

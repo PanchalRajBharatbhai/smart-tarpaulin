@@ -11,7 +11,7 @@ $brevoReady = BrevoMailer::isConfigured($d);
 $step = $_SESSION['forgot_step'] ?? 'request';
 $pendingEmail = $_SESSION['forgot_email'] ?? '';
 $error = '';
-$notice = '';
+$notice = $step === 'verify' ? 'If the account is registered, use the latest code sent to your inbox. It expires in 10 minutes.' : '';
 
 if (isset($_GET['restart'])) {
     unset($_SESSION['forgot_step'], $_SESSION['forgot_email']);
@@ -23,30 +23,28 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $action = val('action', 40);
 
     if ($action === 'send_otp' || $action === 'resend_otp') {
-        $emailInput = $action === 'resend_otp' && $pendingEmail !== ''
+        $emailInput = $action === 'resend_otp'
             ? $pendingEmail
             : safe_email((string)($_POST['email'] ?? ''), 160);
 
-        rate('forgot_requests', 1, 8, 15);
+        rate('forgot_requests', 0, 8, 15);
         if ($emailInput === '') {
             $error = 'Please enter a valid email address.';
         } elseif (!$brevoReady) {
             $error = 'Email delivery is unavailable. Contact the site owner.';
         } else {
             // Keep the response and request budget identical for unknown addresses.
-            $issued = otp_issue($emailInput, 'forgot_password');
-            if (!$issued['ok']) {
+            $registered = in_array($emailInput, array_map('strtolower', array_column($d['admins'], 'email')), true);
+            $issued = otp_issue($emailInput, 'forgot_password',
+                fn($code) => $registered && BrevoMailer::sendForgotPasswordOtp($emailInput, $code, $d));
+            if (!$issued['ok'] && empty($issued['delivery_failed'])) {
                 http_response_code(429);
                 header('Retry-After: ' . $issued['retry_seconds']);
                 $error = $issued['message'];
             } else {
-                $registered = in_array($emailInput, array_map('strtolower', array_column($d['admins'], 'email')), true);
-                if (!$registered || !BrevoMailer::sendForgotPasswordOtp($emailInput, $issued['otp'], $d)) {
-                    otp_discard($emailInput, 'forgot_password');
-                }
                 $step = $_SESSION['forgot_step'] = 'verify';
                 $pendingEmail = $_SESSION['forgot_email'] = $emailInput;
-                $notice = 'If the account is registered, check your inbox for a six-digit code valid for 10 minutes.';
+                redirect('forgot.php');
             }
         }
     } elseif ($action === 'reset_password') {
@@ -114,6 +112,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     <title>Forgot Password | SMART Tarpaulin Admin</title>
     <link rel="icon" type="image/webp" href="../assets/images/opt/logo.webp">
     <link rel="stylesheet" href="../<?= e(asset_v('assets/css/site.css')) ?>">
+    <script src="../<?= e(asset_v('assets/js/otp.js')) ?>"></script>
 </head>
 <body>
 <div class="auth-wrap">
@@ -169,16 +168,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     </div>
                 </label>
 
-                <button class="btn" style="width:100%;margin-top:12px">Verify &amp; Reset Password →</button>
+                <button class="btn" style="width:100%">Verify &amp; Reset Password →</button>
             </form>
 
-            <div class="auth-actions-row">
+            <div class="otp-options">
                 <form method="post" style="display:inline">
                     <input type="hidden" name="csrf" value="<?= e(csrf()) ?>">
                     <input type="hidden" name="action" value="resend_otp">
-                    <button type="submit" class="link" style="font-size:13px">Resend OTP</button>
+                    <?php otp_resend_button('forgot_password'); ?>
                 </form>
-                <a href="forgot.php?restart=1" style="font-size:13px">Use different email</a>
+                <a href="forgot.php?restart=1" class="otp-back">Use different email</a>
             </div>
         <?php else: ?>
             <form method="post">
@@ -187,7 +186,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 <label style="font-size:13px;font-weight:600">Registered Admin Email
                     <input type="email" name="email" required maxlength="160" autocomplete="email" inputmode="email" placeholder="admin@mamtatarpaulin.com" value="<?= e($_POST['email'] ?? '') ?>">
                 </label>
-                <button class="btn" style="width:100%;margin-top:12px">Send 6-Digit Reset OTP →</button>
+                <button class="btn" style="width:100%">Send 6-Digit Reset OTP →</button>
             </form>
         <?php endif; ?>
 

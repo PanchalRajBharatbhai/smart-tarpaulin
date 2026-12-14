@@ -10,6 +10,7 @@ if (!in_array($page, ['home', 'about', 'products', 'gallery', 'contact', 'produc
 
 $d = data();
 $s = $d['settings'];
+$mapQuery = rawurlencode(trim($s['address']) ?: 'Mamta Tarpaulin, Bakrol, Ahmedabad');
 $allProducts = published($d);
 $p = product($_GET['id'] ?? '', $d);
 if ($page === 'product' && !$p) {
@@ -40,7 +41,7 @@ function enquiry_verification(): void
         <label>Check your email for a six-digit code
             <input class="otp-input" name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" disabled>
         </label>
-        <button type="button" class="resend-code">Request a new code</button>
+        <button type="button" class="resend-code">Resend OTP</button>
     </div>
     <button type="submit" class="btn btn-full">Send verification code</button>
     <?php
@@ -113,6 +114,18 @@ function gallery_cat(string $name): string
     return 'Outdoor';
 }
 
+function brochure_links(array $item): void
+{
+    if (empty($item['documents'])) return;
+    ?>
+    <div class="media-downloads">
+        <?php foreach ($item['documents'] as $doc): ?>
+            <a href="download.php?id=<?= e($doc['id']) ?>" download>↓ <?= e($doc['name']) ?> (PDF)</a>
+        <?php endforeach; ?>
+    </div>
+    <?php
+}
+
 function gallery_cards(array $items): void
 {
     foreach ($items as $g) {
@@ -126,6 +139,16 @@ function gallery_cards(array $items): void
                 <small><?= e($gcat) ?></small>
                 <h3><?= e($g['name']) ?></h3>
                 <p><?= e($g['description']) ?></p>
+                <?php if (count($g['images'] ?? []) > 1): ?>
+                    <div class="gallery-extras">
+                        <?php foreach (array_slice($g['images'], 1) as $index => $photo): ?>
+                            <a class="zoom" href="<?= e(img($photo)) ?>" data-caption="<?= e($g['name']) ?>">
+                                <img loading="lazy" src="<?= e(img_opt($photo, 'thumb')) ?>" alt="<?= e($g['name']) ?> photo <?= $index + 2 ?>">
+                            </a>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+                <?php brochure_links($g); ?>
             </div>
         </article>
         <?php
@@ -171,6 +194,7 @@ function product_thumbs(array $item): array
     <script type="application/ld+json"><?= json_encode($seo['schema'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?></script>
     <link rel="preload" as="font" type="font/woff2" href="assets/fonts/manrope-latin.woff2" crossorigin>
     <link rel="stylesheet" href="<?= e(asset_v('assets/css/site.css')) ?>">
+    <script src="<?= e(asset_v('assets/js/otp.js')) ?>"></script>
 </head>
 <body data-page="<?= e($page) ?>">
 <header id="siteHeader">
@@ -670,6 +694,7 @@ function product_thumbs(array $item): array
                         <a class="btn outline" href="tel:<?= e($s['phone']) ?>">Call Team</a>
                     </div>
 
+                    <?php brochure_links($p); ?>
                     <div class="pd-meta">
                         <div><span>Category:</span> <?= e($p['category']) ?></div>
                         <div><span>Material:</span> <?= e($p['material'] ?: 'Confirm on enquiry') ?></div>
@@ -787,7 +812,7 @@ function product_thumbs(array $item): array
                 <?php endif; ?>
                 <div class="contact-item"><small>Business Hours &amp; GSTIN</small><?= e($s['hours']) ?> · GSTIN: 24AERPB5724M1Z9</div>
             </div>
-            <a class="btn outline" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=<?= urlencode($s['address']) ?>">View on Google Maps →</a>
+            <a class="btn outline" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&amp;query=<?= e($mapQuery) ?>">View on Google Maps →</a>
         </div>
         <div class="card pad anim form-card">
             <small>DIRECT ENQUIRY</small>
@@ -865,13 +890,14 @@ function product_thumbs(array $item): array
                     <div>
                         <small>OUR LOCATION</small>
                         <h2>Visit Mamta Tarpaulin</h2>
+                        <p><?= e($s['address']) ?></p>
                     </div>
-                    <a class="btn outline" target="_blank" rel="noopener" href="https://maps.google.com/?q=Mamta+Tarpaulin+Bakrol+Ahmedabad">Open in Google Maps ↗</a>
+                    <a class="btn outline" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&amp;query=<?= e($mapQuery) ?>">Open in Google Maps ↗</a>
                 </div>
                 <div class="map-frame">
                     <iframe
                         title="Mamta Tarpaulin location map"
-                        src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3672.8238559535325!2d72.73817447518735!3d22.993503879193714!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x395e7d0061db9907%3A0xbe8b404a5614534d!2sMamta%20Tarpaulin!5e0!3m2!1sen!2sin!4v1796811384310!5m2!1sen!2sin"
+                        src="https://www.google.com/maps?q=<?= e($mapQuery) ?>&amp;output=embed"
                         loading="lazy"
                         allowfullscreen
                         referrerpolicy="strict-origin-when-cross-origin"></iframe>

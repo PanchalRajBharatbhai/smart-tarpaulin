@@ -167,10 +167,10 @@ $$('.ajax').forEach((form) => {
   const verification = form.querySelector('.email-check');
   const submit = form.querySelector('button[type="submit"]');
   const otp = verification?.querySelector('input');
-  let countdown;
+  const resend = verification?.querySelector('.resend-code');
   function resetVerification() {
     if (!otp) return;
-    clearInterval(countdown);
+    otpCountdown(resend, 0);
     verification.hidden = true;
     otp.disabled = true;
     otp.value = '';
@@ -183,9 +183,11 @@ $$('.ajax').forEach((form) => {
       form.querySelector('.result').textContent = 'Details changed. Request a new code.';
     }
   });
-  verification?.querySelector('.resend-code').addEventListener('click', () => {
-    resetVerification();
-    form.requestSubmit();
+  resend?.addEventListener('click', () => {
+    if (submit.disabled) return;
+    // Request a fresh code without discarding the current verification step.
+    otp.disabled = true;
+    try { form.requestSubmit(); } finally { otp.disabled = false; }
   });
 
   form.onsubmit = async (e) => {
@@ -196,6 +198,8 @@ $$('.ajax').forEach((form) => {
     resEl.className = 'result';
     resEl.textContent = 'Sending...';
     if (submitBtn) submitBtn.disabled = true;
+    const sendingCode = otp?.disabled;
+    if (resend) resend.disabled = true;
     try {
       const res = await fetch(form.action, {
         method: 'POST',
@@ -210,17 +214,12 @@ $$('.ajax').forEach((form) => {
         otp.required = true;
         otp.focus();
         submit.textContent = 'Verify and submit enquiry';
-        const resend = verification.querySelector('.resend-code');
-        const until = Date.now() + 45000;
-        function tick() {
-          const seconds = Math.ceil((until - Date.now()) / 1000);
-          resend.disabled = seconds > 0;
-          resend.textContent = seconds > 0 ? 'Resend in ' + seconds + 's' : 'Request a new code';
-          if (seconds <= 0) clearInterval(countdown);
-        }
-        countdown = setInterval(tick, 1000);
-        tick();
+        otp.value = '';
+        otpCountdown(resend, data.resend_after);
         return;
+      }
+      if (sendingCode && resend && !verification.hidden) {
+        otpCountdown(resend, data.retry_seconds || data.retry_after || 0);
       }
       resEl.className = 'result ' + (res.ok && data.ok ? 'is-ok' : 'is-err');
       if (res.ok && data.ok) {
@@ -239,6 +238,7 @@ $$('.ajax').forEach((form) => {
       resEl.textContent = 'Unable to submit. Please try again.';
     } finally {
       if (submitBtn) submitBtn.disabled = false;
+      if (resend && !resend.dataset.until) resend.disabled = false;
     }
   };
 });
@@ -756,10 +756,18 @@ if (galGrid) {
   });
 }
 
+// A typed product must not retain the previous card's ID.
+$('#mProduct')?.addEventListener('input', () => {
+  $('#enquiry input[name=product_id]').value = '';
+});
+
 // Footer Quick Quote Form
 $('#footQuoteForm')?.addEventListener('submit', (e) => {
   e.preventDefault();
   const email = $('#footEmail')?.value.trim() || '';
+  const form = $('#enquiry form');
+  form.reset();
+  form.querySelector('.result').textContent = '';
   $('#enquiry input[name=email]').value = email;
   $('#enquiry input[name=product]').value = '';
   const pidInput = $('#enquiry input[name=product_id]');

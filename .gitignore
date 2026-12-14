@@ -22,3 +22,4 @@ uploads/*
 # Editor / IDE directories
 .vscode/
 .idea/
+storage/documents/
