@@ -1,7 +1,71 @@
 <?php
 declare(strict_types=1);
 const ROOT = __DIR__ . '/..';
-$cfg = is_file(__DIR__ . '/local.php') ? require __DIR__ . '/local.php' : [];
+
+if (!function_exists('load_env_file')) {
+    function load_env_file(string $path): void
+    {
+        if (!is_file($path) || !is_readable($path)) {
+            return;
+        }
+        foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === '' || str_starts_with($line, '#')) {
+                continue;
+            }
+            if (str_starts_with($line, 'export ')) {
+                $line = trim(substr($line, 7));
+            }
+            $eq = strpos($line, '=');
+            if ($eq === false) {
+                continue;
+            }
+            $key = trim(substr($line, 0, $eq));
+            if ($key === '' || preg_match('/^[A-Z0-9_]+$/i', $key) !== 1) {
+                continue;
+            }
+            $val = trim(substr($line, $eq + 1));
+            $len = strlen($val);
+            if ($len >= 2 && (($val[0] === '"' && $val[$len - 1] === '"') || ($val[0] === "'" && $val[$len - 1] === "'"))) {
+                $val = substr($val, 1, -1);
+            } elseif (($hash = strpos($val, ' #')) !== false) {
+                $val = rtrim(substr($val, 0, $hash));
+            }
+            if (getenv($key) === false) {
+                putenv("$key=$val");
+                $_ENV[$key] = $val;
+                $_SERVER[$key] = $val;
+            }
+        }
+    }
+}
+
+load_env_file(ROOT . '/.env');
+$envVal = static fn(string $k, string $d = ''): string => ($v = getenv($k)) === false ? $d : (string)$v;
+$dbHost = $envVal('DB_HOST');
+$dbPort = $envVal('DB_PORT', '3306');
+$dbName = $envVal('DB_NAME');
+$dbCharset = $envVal('DB_CHARSET', 'utf8mb4');
+$builtDsn = ($dbHost !== '' && $dbName !== '')
+    ? "mysql:host={$dbHost};port={$dbPort};dbname={$dbName};charset={$dbCharset}"
+    : '';
+$envCfg = array_filter([
+    'app_env' => $envVal('APP_ENV'),
+    'site_url' => $envVal('APP_URL') ?: ($envVal('SITE_URL') ?: $envVal('SMART_SITE_URL')),
+    'dsn' => $envVal('DB_DSN') ?: $builtDsn,
+    'db_user' => $envVal('DB_USER'),
+    'brevo_api_key' => $envVal('BREVO_API_KEY'),
+    'brevo_from_email' => $envVal('BREVO_FROM_EMAIL'),
+    'brevo_from_name' => $envVal('BREVO_FROM_NAME'),
+    'admin_notify_email' => $envVal('ADMIN_NOTIFY_EMAIL') ?: $envVal('ADMIN_EMAIL'),
+], static fn($v) => $v !== '');
+if (getenv('DB_PASS') !== false) {
+    $envCfg['db_password'] = (string)getenv('DB_PASS');
+} elseif (getenv('DB_PASSWORD') !== false) {
+    $envCfg['db_password'] = (string)getenv('DB_PASSWORD');
+}
+$localCfg = is_file(__DIR__ . '/local.php') ? require __DIR__ . '/local.php' : [];
+$cfg = array_merge($localCfg, $envCfg);
 
 if (PHP_SAPI !== 'cli') {
     ini_set('display_errors', '0');

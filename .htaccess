@@ -10,7 +10,7 @@ DirectoryIndex index.php
     RewriteRule ^(?:setup|router)\.php$ - [F,L]
 </IfModule>
 
-<FilesMatch "(^\.(env|git|DS_Store)|\.(sql|log|lock|bak|md)$)">
+<FilesMatch "(^\.env|^\.(git|DS_Store)|\.(sql|log|lock|bak|md)$)">
     Require all denied
 </FilesMatch>
 
